@@ -1,0 +1,54 @@
+# XcodeGen spec. The CI turns this into mucic.xcodeproj on a Mac runner,
+# so the Xcode project never has to be edited by hand.
+name: mucic
+options:
+  bundleIdPrefix: com.itsmeabhishekn
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+
+targets:
+  mucic:
+    type: application
+    platform: iOS
+    sources:
+      - path: Mucic
+    info:
+      path: Mucic/Info.plist
+      properties:
+        CFBundleDisplayName: mucic
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UIBackgroundModes: [audio]
+        UIApplicationSupportsIndirectInputEvents: true
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIUserInterfaceStyle: Dark
+        ITSAppUsesNonExemptEncryption: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.itsmeabhishekn.mucic
+        PRODUCT_NAME: mucic
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGN_IDENTITY: ""
+
+schemes:
+  mucic:
+    build:
+      targets:
+        mucic: all
+    run:
+      config: Debug
+    archive:
+      config: Release

@@ -1,0 +1,36 @@
+import SwiftData
+import SwiftUI
+
+struct RootView: View {
+    @Environment(Player.self) private var player
+    @Environment(LibraryImporter.self) private var importer
+    @Environment(\.modelContext) private var context
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var showNowPlaying = false
+
+    var body: some View {
+        TabView {
+            Tab("Library", systemImage: "music.note.house") {
+                LibraryView()
+            }
+            Tab("Playlists", systemImage: "music.note.list") {
+                PlaylistsView()
+            }
+            Tab("Search", systemImage: "magnifyingglass", role: .search) {
+                SearchView()
+            }
+        }
+        .tabViewBottomAccessory {
+            MiniPlayer(showNowPlaying: $showNowPlaying)
+        }
+        .fullScreenCover(isPresented: $showNowPlaying) {
+            NowPlayingView()
+                .environment(player)
+                .environment(importer)
+        }
+        .task { player.restore(context: context) }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { player.saveState() }
+        }
+    }
+}
