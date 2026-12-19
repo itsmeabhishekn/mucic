@@ -147,6 +147,8 @@ struct PlaylistDetailView: View {
     @Bindable var playlist: Playlist
     @Query private var allTracks: [Track]
     @Environment(Player.self) private var player
+    @State private var selection = Set<Int>()
+    @State private var isSelecting = false
 
     private var tracks: [Track] {
         let byID = Dictionary(allTracks.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
@@ -155,7 +157,7 @@ struct PlaylistDetailView: View {
 
     var body: some View {
         let tracks = self.tracks
-        List {
+        List(selection: $selection) {
             PlayShuffleButtons(tracks: tracks)
             if tracks.isEmpty {
                 Text("Long-press any song and choose Add to Playlist.")
@@ -163,13 +165,18 @@ struct PlaylistDetailView: View {
                     .listRowSeparator(.hidden)
             }
             ForEach(Array(tracks.enumerated()), id: \.offset) { i, track in
-                Button {
-                    player.play(tracks, startAt: i)
-                } label: {
+                if isSelecting {
                     TrackRow(track: track)
+                } else {
+                    Button {
+                        Haptics.tap()
+                        player.play(tracks, startAt: i)
+                    } label: {
+                        TrackRow(track: track)
+                    }
+                    .buttonStyle(.plain)
+                    .trackActions(track)
                 }
-                .buttonStyle(.plain)
-                .trackActions(track)
             }
             .onMove { playlist.trackIDs.move(fromOffsets: $0, toOffset: $1) }
             .onDelete { playlist.trackIDs.remove(atOffsets: $0) }
@@ -177,7 +184,12 @@ struct PlaylistDetailView: View {
         .listStyle(.plain)
         .navigationTitle($playlist.name)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { EditButton() }
+        .modifier(TrackSelection(
+            rows: tracks.enumerated().map { (id: $0.offset, track: $0.element) },
+            selection: $selection,
+            isSelecting: $isSelecting,
+            onRemove: { offsets in playlist.trackIDs.remove(atOffsets: IndexSet(offsets)) }
+        ))
         .onAppear {
             // Drop songs that were deleted from the library, so row positions match ids.
             let ids = Set(allTracks.map(\.id))

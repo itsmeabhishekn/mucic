@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SwiftData
 
 /// Fills in missing artwork (Apple's public iTunes Search API) and lyrics
 /// (lrclib.net, a free community lyrics database). Only song title, artist,
@@ -11,6 +12,10 @@ final class OnlineLookup {
 
     var isBatchRunning = false
     var batchStatus = ""
+    var isLyricsBatchRunning = false
+    var lyricsBatchStatus = ""
+    /// Songs whose lyrics are being looked up right now.
+    private(set) var searchingLyrics: Set<UUID> = []
     @ObservationIgnored private var inFlight: Set<UUID> = []
 
     /// Called when a song starts playing.
@@ -30,11 +35,52 @@ final class OnlineLookup {
     /// Returns true when lyrics were found.
     @discardableResult
     func findLyrics(_ track: Track) async -> Bool {
+        let id = track.id
+        searchingLyrics.insert(id)
+        defer { searchingLyrics.remove(id) }
         track.lyricsLookedUp = true
         guard let text = await Self.fetchLyrics(title: track.title, artist: track.artist,
                                                  album: track.album, duration: track.duration) else { return false }
         track.lyrics = text
         return true
+    }
+
+    /// Fetches lyrics ahead of time (for the next song in the queue).
+    func prefetchLyrics(_ track: Track) {
+        guard AppSettings.shared.onlineLookup, (track.lyrics ?? "").isEmpty, !track.lyricsLookedUp,
+              !inFlight.contains(track.id) else { return }
+        inFlight.insert(track.id)
+        Task {
+            await findLyrics(track)
+            inFlight.remove(track.id)
+        }
+    }
+
+    /// Looks up lyrics for every song without them, one at a time.
+    func findAllMissingLyrics(in tracks: [Track]) {
+        guard !isLyricsBatchRunning else { return }
+        let missing = tracks.filter { ($0.lyrics ?? "").isEmpty }
+        guard !missing.isEmpty else { lyricsBatchStatus = "Every song already has lyrics"; return }
+        isLyricsBatchRunning = true
+        Task {
+            var found = 0
+            for (i, t) in missing.enumerated() {
+                lyricsBatchStatus = "Searching \(i + 1) of \(missing.count)…"
+                if await findLyrics(t) { found += 1 }
+                try? await Task.sleep(for: .milliseconds(150))
+            }
+            lyricsBatchStatus = "Found lyrics for \(found) of \(missing.count) songs"
+            isLyricsBatchRunning = false
+        }
+    }
+
+    /// The lyrics search got smarter; give songs that failed before another try.
+    static func resetFailedLyricsLookups(in context: ModelContext) {
+        let key = "lyricsLookupVersion"
+        guard UserDefaults.standard.integer(forKey: key) < 2 else { return }
+        let tracks = (try? context.fetch(FetchDescriptor<Track>())) ?? []
+        for t in tracks where (t.lyrics ?? "").isEmpty && t.lyricsLookedUp { t.lyricsLookedUp = false }
+        UserDefaults.standard.set(2, forKey: key)
     }
 
     @discardableResult
@@ -83,37 +129,71 @@ final class OnlineLookup {
         return URLSession(configuration: c)
     }()
 
+    /// Tries several searches on lrclib.net, from exact to loose, and accepts
+    /// a match only if its length is close to the song's. Synced lyrics win.
     nonisolated static func fetchLyrics(title: String, artist: String, album: String, duration: Double) async -> String? {
-        guard !title.isEmpty, !artist.isEmpty else { return nil }
         struct Hit: Decodable {
+            let trackName: String?
+            let artistName: String?
+            let duration: Double?
+            let instrumental: Bool?
             let syncedLyrics: String?
             let plainLyrics: String?
-            var text: String? {
-                let s = (syncedLyrics?.isEmpty == false ? syncedLyrics : plainLyrics)
-                return s?.isEmpty == false ? s : nil
+            var synced: String? { syncedLyrics?.isEmpty == false ? syncedLyrics : nil }
+            var text: String? { synced ?? (plainLyrics?.isEmpty == false ? plainLyrics : nil) }
+        }
+
+        let cleanTitle = LyricsQuery.cleanTitle(title)
+        let mainArtist = LyricsQuery.mainArtist(artist)
+        guard !cleanTitle.isEmpty else { return nil }
+
+        func fits(_ h: Hit) -> Bool {
+            guard h.text != nil else { return false }
+            guard duration > 0, let d = h.duration else { return true }
+            return abs(d - duration) <= 4
+        }
+        func best(_ hits: [Hit]) -> String? {
+            let ok = hits.filter(fits)
+            return (ok.first { $0.synced != nil } ?? ok.first)?.text
+        }
+
+        // 1. Exact lookups (original tags, then cleaned-up ones).
+        var exactTries: [(String, String, String)] = []
+        if !artist.isEmpty { exactTries.append((title, artist, album)) }
+        if !mainArtist.isEmpty, (cleanTitle, mainArtist) != (title, artist) {
+            exactTries.append((cleanTitle, mainArtist, album))
+        }
+        for (t, a, al) in exactTries {
+            var c = URLComponents(string: "https://lrclib.net/api/get")!
+            c.queryItems = [
+                URLQueryItem(name: "track_name", value: t),
+                URLQueryItem(name: "artist_name", value: a),
+                URLQueryItem(name: "album_name", value: al),
+                URLQueryItem(name: "duration", value: String(Int(duration.rounded()))),
+            ]
+            if let url = c.url, let data = await get(url),
+               let hit = try? JSONDecoder().decode(Hit.self, from: data), let text = hit.text {
+                return text
             }
         }
 
-        var exact = URLComponents(string: "https://lrclib.net/api/get")!
-        exact.queryItems = [
-            URLQueryItem(name: "track_name", value: title),
-            URLQueryItem(name: "artist_name", value: artist),
-            URLQueryItem(name: "album_name", value: album),
-            URLQueryItem(name: "duration", value: String(Int(duration.rounded()))),
-        ]
-        if let url = exact.url, let data = await get(url), let hit = try? JSONDecoder().decode(Hit.self, from: data),
-           let text = hit.text {
-            return text
+        // 2. Searches, from specific to loose.
+        var searches: [[URLQueryItem]] = []
+        if !mainArtist.isEmpty {
+            searches.append([URLQueryItem(name: "track_name", value: cleanTitle),
+                             URLQueryItem(name: "artist_name", value: mainArtist)])
+            searches.append([URLQueryItem(name: "q", value: "\(mainArtist) \(cleanTitle)")])
         }
-
-        var search = URLComponents(string: "https://lrclib.net/api/search")!
-        search.queryItems = [
-            URLQueryItem(name: "track_name", value: title),
-            URLQueryItem(name: "artist_name", value: artist),
-        ]
-        guard let url = search.url, let data = await get(url),
-              let hits = try? JSONDecoder().decode([Hit].self, from: data) else { return nil }
-        return hits.lazy.compactMap(\.text).first
+        searches.append([URLQueryItem(name: "q", value: cleanTitle)])
+        for items in searches {
+            var c = URLComponents(string: "https://lrclib.net/api/search")!
+            c.queryItems = items
+            if let url = c.url, let data = await get(url),
+               let hits = try? JSONDecoder().decode([Hit].self, from: data), let text = best(hits) {
+                return text
+            }
+        }
+        return nil
     }
 
     nonisolated static func fetchArtwork(artist: String, album: String, title: String) async -> Data? {
@@ -142,5 +222,52 @@ final class OnlineLookup {
         guard let (data, response) = try? await session.data(from: url),
               let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
         return data
+    }
+}
+
+/// Turns messy file tags into something a lyrics search can match.
+enum LyricsQuery {
+    private static let junkWords = [
+        "official", "video", "audio", "lyric", "lyrics", "visualizer", "visualiser", "remaster", "remastered",
+        "hd", "hq", "4k", "explicit", "clean", "mv", "m/v", "music video", "full song", "radio edit",
+    ]
+
+    static func cleanTitle(_ raw: String) -> String {
+        var t = raw
+        // "01 - Song", "01. Song", "1 Song"
+        if let r = t.range(of: #"^\s*\d{1,3}\s*[-._)]?\s+"#, options: .regularExpression) { t.removeSubrange(r) }
+        // Bracketed junk: (Official Video), [Lyrics], (feat. X), (Remastered 2011)
+        if let re = try? NSRegularExpression(pattern: #"\s*[\(\[\{]([^\)\]\}]*)[\)\]\}]"#) {
+            let ns = t as NSString
+            var out = t
+            for m in re.matches(in: t, range: NSRange(location: 0, length: ns.length)).reversed() {
+                let inner = ns.substring(with: m.range(at: 1)).lowercased()
+                if inner.hasPrefix("feat") || inner.hasPrefix("ft") || inner.hasPrefix("with ")
+                    || junkWords.contains(where: { inner.contains($0) }) || inner.range(of: #"^\d{4}"#, options: .regularExpression) != nil {
+                    out = (out as NSString).replacingCharacters(in: m.range, with: "")
+                }
+            }
+            t = out
+        }
+        // " - Official Video", " feat. X" left outside brackets
+        for sep in [" feat. ", " feat ", " ft. ", " ft ", " - official", " | "] {
+            if let r = t.range(of: sep, options: .caseInsensitive) { t = String(t[..<r.lowerBound]) }
+        }
+        // "Artist - Title" file names: keep the part after the dash.
+        if let r = t.range(of: " - "), t.components(separatedBy: " - ").count == 2 {
+            let after = t[r.upperBound...].trimmingCharacters(in: .whitespaces)
+            if !after.isEmpty { t = after }
+        }
+        t = t.replacingOccurrences(of: "_", with: " ")
+        return t.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "-–—.")))
+    }
+
+    /// "Artist feat. Other", "A & B", "A, B" → "Artist" / "A".
+    static func mainArtist(_ raw: String) -> String {
+        var a = raw
+        for sep in [" feat. ", " feat ", " ft. ", " ft ", " featuring ", " x ", " & ", ", ", "; ", " / ", " and "] {
+            if let r = a.range(of: sep, options: .caseInsensitive) { a = String(a[..<r.lowerBound]) }
+        }
+        return a.trimmingCharacters(in: .whitespaces)
     }
 }

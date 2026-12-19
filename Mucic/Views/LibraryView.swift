@@ -15,6 +15,8 @@ struct LibraryView: View {
     @State private var showPicker = false
     @State private var pickerTypes: [UTType] = [.audio]
     @State private var showSettings = false
+    @State private var selection = Set<UUID>()
+    @State private var isSelecting = false
     @Bindable private var settings = AppSettings.shared
 
     var body: some View {
@@ -57,6 +59,10 @@ struct LibraryView: View {
                 }
             }
             .animation(.default, value: importer.isImporting)
+            .onChange(of: section) { _, _ in
+                isSelecting = false
+                selection.removeAll()
+            }
         }
     }
 
@@ -64,7 +70,7 @@ struct LibraryView: View {
         switch section {
         case .songs:
             let sorted = settings.songSort.sort(tracks)
-            List {
+            List(selection: $selection) {
                 PlayShuffleButtons(tracks: sorted)
                 TrackListRows(tracks: sorted)
                 Text("\(tracks.count) songs")
@@ -73,6 +79,7 @@ struct LibraryView: View {
                     .listRowSeparator(.hidden)
             }
             .listStyle(.plain)
+            .trackSelection(sorted, selection: $selection, isSelecting: $isSelecting)
         case .albums:
             AlbumsGrid(albums: settings.albumSort.sort(Grouping.albums(tracks)))
         case .artists:
@@ -217,9 +224,11 @@ struct AlbumCell: View {
 
 struct AlbumDetailView: View {
     let album: AlbumGroup
+    @State private var selection = Set<UUID>()
+    @State private var isSelecting = false
 
     var body: some View {
-        List {
+        List(selection: $selection) {
             VStack(spacing: 10) {
                 ArtworkView(track: album.tracks.first, size: 240, corner: 14)
                     .shadow(color: .black.opacity(0.4), radius: 20, y: 10)
@@ -235,6 +244,7 @@ struct AlbumDetailView: View {
         }
         .listStyle(.plain)
         .navigationBarTitleDisplayMode(.inline)
+        .trackSelection(album.tracks, selection: $selection, isSelecting: $isSelecting)
     }
 
     private var details: String {
@@ -251,10 +261,12 @@ struct AlbumDetailView: View {
 
 struct ArtistDetailView: View {
     let artist: NamedGroup
+    @State private var selection = Set<UUID>()
+    @State private var isSelecting = false
 
     var body: some View {
         let albums = Grouping.albums(artist.tracks)
-        List {
+        List(selection: $selection) {
             PlayShuffleButtons(tracks: artist.tracks)
             if albums.count > 0 {
                 Section("Albums") {
@@ -279,5 +291,6 @@ struct ArtistDetailView: View {
         }
         .listStyle(.plain)
         .navigationTitle(artist.name)
+        .trackSelection(artist.tracks, selection: $selection, isSelecting: $isSelecting)
     }
 }

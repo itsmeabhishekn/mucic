@@ -43,17 +43,24 @@ struct TrackListRows: View {
     let tracks: [Track]
     var numbered = false
     @Environment(Player.self) private var player
+    @Environment(\.editMode) private var editMode
 
     var body: some View {
+        let selecting = editMode?.wrappedValue.isEditing == true
         ForEach(Array(tracks.enumerated()), id: \.element.id) { i, track in
-            Button {
-                Haptics.tap()
-                player.play(tracks, startAt: i)
-            } label: {
-                TrackRow(track: track, number: numbered ? (track.trackNumber > 0 ? track.trackNumber : i + 1) : nil)
+            let row = TrackRow(track: track, number: numbered ? (track.trackNumber > 0 ? track.trackNumber : i + 1) : nil)
+            if selecting {
+                row
+            } else {
+                Button {
+                    Haptics.tap()
+                    player.play(tracks, startAt: i)
+                } label: {
+                    row
+                }
+                .buttonStyle(.plain)
+                .trackActions(track)
             }
-            .buttonStyle(.plain)
-            .trackActions(track)
         }
     }
 }
@@ -84,21 +91,6 @@ struct PlayShuffleButtons: View {
     }
 }
 
-/// A plain screen of songs with Play / Shuffle on top.
-struct TrackListScreen: View {
-    let title: String
-    let tracks: [Track]
-
-    var body: some View {
-        List {
-            PlayShuffleButtons(tracks: tracks)
-            TrackListRows(tracks: tracks)
-        }
-        .listStyle(.plain)
-        .navigationTitle(title)
-    }
-}
-
 // MARK: Long-press menu and swipe actions for a song
 
 struct TrackBatch: Identifiable {
@@ -114,6 +106,7 @@ final class TrackActionCenter {
     var editing: Track?
     var addingToPlaylist: TrackBatch?
     var deleting: Track?
+    var deletingMany: TrackBatch?
 }
 
 struct TrackActions: ViewModifier {
@@ -178,6 +171,19 @@ struct TrackActionPresenter: ViewModifier {
                 }
             } message: { _ in
                 Text("The file is removed from your iPhone. This can't be undone.")
+            }
+            .confirmationDialog(
+                "Delete \(actions.deletingMany?.tracks.count ?? 0) songs?",
+                isPresented: Binding(get: { actions.deletingMany != nil }, set: { if !$0 { actions.deletingMany = nil } }),
+                titleVisibility: .visible,
+                presenting: actions.deletingMany
+            ) { batch in
+                Button("Delete \(batch.tracks.count) Songs", role: .destructive) {
+                    LibraryActions.delete(batch.tracks, context: context, player: player)
+                    actions.deletingMany = nil
+                }
+            } message: { _ in
+                Text("The files are removed from your iPhone. This can't be undone.")
             }
     }
 }

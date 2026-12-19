@@ -76,10 +76,23 @@ struct SettingsView: View {
                     if !lookup.batchStatus.isEmpty {
                         Text(lookup.batchStatus).font(.footnote).foregroundStyle(.secondary)
                     }
+                    Button {
+                        lookup.findAllMissingLyrics(in: tracks)
+                    } label: {
+                        HStack {
+                            Text("Find all missing lyrics now")
+                            Spacer()
+                            if lookup.isLyricsBatchRunning { ProgressView() }
+                        }
+                    }
+                    .disabled(lookup.isLyricsBatchRunning)
+                    if !lookup.lyricsBatchStatus.isEmpty {
+                        Text(lookup.lyricsBatchStatus).font(.footnote).foregroundStyle(.secondary)
+                    }
                 } header: {
                     Text("Online")
                 } footer: {
-                    Text("Sends only the song title, artist, album and length to Apple's iTunes Search (artwork) and lrclib.net (lyrics). Nothing else leaves your phone.")
+                    Text("Lyrics are looked up automatically when a song plays (and for the next song in the queue). Only the song title, artist, album and length are sent to lrclib.net (lyrics) and Apple's iTunes Search (artwork). Nothing else leaves your phone.")
                 }
 
                 Section {

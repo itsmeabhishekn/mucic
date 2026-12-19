@@ -73,9 +73,10 @@ struct LyricsView: View {
     }
 
     private var empty: some View {
-        VStack(spacing: 14) {
+        let busy = searching || OnlineLookup.shared.searchingLyrics.contains(track.id)
+        return VStack(spacing: 14) {
             Image(systemName: "quote.bubble").font(.largeTitle).foregroundStyle(color)
-            Text("No lyrics for this song").font(.headline)
+            Text(busy ? "Looking for lyrics…" : "No lyrics for this song").font(.headline)
             Text("Add them in Edit Info, put a .lrc file next to the song, or search online.")
                 .font(.subheadline).foregroundStyle(.white.opacity(0.6)).multilineTextAlignment(.center)
             Button {
@@ -85,10 +86,10 @@ struct LyricsView: View {
                     searching = false
                 }
             } label: {
-                if searching { ProgressView() } else { Label("Search online", systemImage: "magnifyingglass") }
+                if busy { ProgressView() } else { Label("Search again", systemImage: "magnifyingglass") }
             }
             .buttonStyle(.bordered)
-            .disabled(searching)
+            .disabled(busy)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding()

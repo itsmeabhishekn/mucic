@@ -33,6 +33,7 @@ struct RootView: View {
                 .environment(importer)
         }
         .task {
+            OnlineLookup.resetFailedLyricsLookups(in: context)
             player.restore(context: context)
             importer.scanForNewFiles(context: context)
         }

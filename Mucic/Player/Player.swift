@@ -184,6 +184,27 @@ final class Player {
         changed()
     }
 
+    /// Several songs, in order, right after the current one.
+    func playNext(_ tracks: [Track]) {
+        guard !tracks.isEmpty else { return }
+        guard current != nil else { play(tracks); return }
+        queue.insert(contentsOf: tracks, at: index + 1)
+        if let cur = current, let pos = original.firstIndex(where: { $0.id == cur.id }) {
+            original.insert(contentsOf: tracks, at: pos + 1)
+        } else {
+            original.append(contentsOf: tracks)
+        }
+        changed()
+    }
+
+    func addToQueue(_ tracks: [Track]) {
+        guard !tracks.isEmpty else { return }
+        guard current != nil else { play(tracks); return }
+        queue.append(contentsOf: tracks)
+        original.append(contentsOf: tracks)
+        changed()
+    }
+
     func addToQueue(_ track: Track) {
         guard current != nil else { play([track]); return }
         queue.append(track)
@@ -288,6 +309,7 @@ final class Player {
         listenedThisTrack = 0
         countedThisTrack = false
         OnlineLookup.shared.enrich(track)
+        if queue.indices.contains(index + 1) { OnlineLookup.shared.prefetchLyrics(queue[index + 1]) }
         do {
             try audio.load(url: track.fileURL)
         } catch {

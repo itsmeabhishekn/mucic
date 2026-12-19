@@ -236,6 +236,7 @@ struct NowPlayingView: View {
                     withAnimation(.easeInOut(duration: 0.5)) { ambient = true }
                 }
                 Button("Equalizer", systemImage: "slider.vertical.3") { showEQ = true }
+                SpeedMenu()
                 Button("Add to Playlist…", systemImage: "music.note.list") { showAddToPlaylist = true }
                 Button("Edit Info", systemImage: "pencil") { showEdit = true }
                 Button("Show Queue", systemImage: "list.bullet") { showQueue = true }
@@ -324,7 +325,9 @@ struct NowPlayingView: View {
             Spacer()
             SleepTimerMenu(accent: accent)
             Spacer()
-            SpeedMenu(accent: accent)
+            VisualizerMenu(accent: accent) {
+                withAnimation(.easeInOut(duration: 0.5)) { ambient = true }
+            }
             Spacer()
             AirPlayButton()
                 .frame(width: 44, height: 44)
@@ -370,8 +373,8 @@ struct SleepTimerMenu: View {
     }
 }
 
+/// Playback speed, as a submenu of the ⋯ menu.
 struct SpeedMenu: View {
-    let accent: Color
     @Environment(Player.self) private var player
     private let speeds: [Float] = [0.5, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2]
 
@@ -381,19 +384,43 @@ struct SpeedMenu: View {
                 Button {
                     player.setRate(s)
                 } label: {
-                    if s == player.rate { Label(label(s), systemImage: "checkmark") } else { Text(label(s)) }
+                    if s == player.rate { Label(Self.label(s), systemImage: "checkmark") } else { Text(Self.label(s)) }
                 }
             }
         } label: {
-            Text(label(player.rate))
-                .font(.subheadline.weight(.semibold).monospacedDigit())
-                .foregroundStyle(player.rate == 1 ? .white.opacity(0.7) : accent)
-                .frame(minWidth: 44, minHeight: 44)
+            Label("Playback Speed · \(Self.label(player.rate))", systemImage: "gauge.with.dots.needle.67percent")
         }
     }
 
-    private func label(_ s: Float) -> String {
+    static func label(_ s: Float) -> String {
         s == Float(Int(s)) ? "\(Int(s))×" : String(format: "%g×", s)
+    }
+}
+
+/// Quick switch between visualizer styles, and the way into ambient mode.
+struct VisualizerMenu: View {
+    let accent: Color
+    let openAmbient: () -> Void
+    @Bindable private var settings = AppSettings.shared
+
+    var body: some View {
+        Menu {
+            Button("Ambient Mode", systemImage: "sparkles") { openAmbient() }
+            Divider()
+            Picker("Visualizer", selection: $settings.visualizer) {
+                Label("Glow blobs", systemImage: "circle.hexagongrid.fill").tag(VisualizerStyle.blobs)
+                Label("Bars", systemImage: "chart.bar.fill").tag(VisualizerStyle.bars)
+                Label("Waveform", systemImage: "waveform.path").tag(VisualizerStyle.wave)
+                Label("Off", systemImage: "circle.slash").tag(VisualizerStyle.off)
+            }
+            Toggle(isOn: $settings.artColors) {
+                Label("Colours from Album Art", systemImage: "paintpalette")
+            }
+        } label: {
+            Image(systemName: settings.visualizer == .off ? "waveform.slash" : "waveform")
+                .foregroundStyle(settings.visualizer == .off ? .white.opacity(0.7) : accent)
+                .frame(minWidth: 44, minHeight: 44)
+        }
     }
 }
 
