@@ -102,7 +102,10 @@ enum Duplicates {
             keep.isFavorite = keep.isFavorite || t.isFavorite
             if let d = t.lastPlayed, d > (keep.lastPlayed ?? .distantPast) { keep.lastPlayed = d }
             if t.dateAdded < keep.dateAdded { keep.dateAdded = t.dateAdded }
-            if (keep.lyrics ?? "").isEmpty, let l = t.lyrics, !l.isEmpty { keep.lyrics = l }
+            if (keep.lyrics ?? "").isEmpty, let l = t.lyrics, !l.isEmpty {
+                keep.lyrics = l
+                keep.lyricsOffset = t.lyricsOffset
+            }
             if keep.artwork == nil, let a = t.artwork {
                 keep.artwork = a
                 ArtworkCache.shared.invalidate(keep.id)
@@ -260,8 +263,9 @@ enum TagCleaner {
             }
         }
 
-        // "Song - Copy", "Song copy 2"
-        title = title.replacingOccurrences(of: #"(?i)\s*-?\s+copy(\s*\d+)?$"#, with: "", options: .regularExpression)
+        // "Song - Copy", "Song - Copy 2", "Song copy 2". A plain "Carbon Copy" is a real title.
+        title = title.replacingOccurrences(of: #"(?i)(\s+-\s+copy(\s*\(?\d+\)?)?|\s+copy\s*\(?\d+\)?)$"#,
+                                           with: "", options: .regularExpression)
         title = collapse(title)
         title = fixCase(title)
         if title.isEmpty { title = collapse(raw) }
@@ -390,7 +394,7 @@ final class LibraryTidy {
     @ObservationIgnored private var lookupTask: Task<Void, Never>?
 
     func refresh(_ tracks: [Track]) {
-        let online = fixes.filter { $0.online && !$0.track.isDeleted }
+        let online = fixes.filter { $0.online && !$0.track.isGone }
         var merged = TagCleaner.suggestions(for: tracks)
         for o in online {
             if let i = merged.firstIndex(where: { $0.id == o.id }) {
@@ -409,7 +413,7 @@ final class LibraryTidy {
     }
 
     func apply(context: ModelContext, player: Player) {
-        let chosen = fixes.filter { $0.accepted && !$0.track.isDeleted }
+        let chosen = fixes.filter { $0.accepted && !$0.track.isGone }
         guard !chosen.isEmpty else { return }
         fixes.removeAll { $0.accepted }
         Task {
@@ -442,10 +446,11 @@ final class LibraryTidy {
         lookupTask = Task {
             var found = 0
             for (i, t) in tracks.enumerated() {
-                if Task.isCancelled || t.isDeleted { continue }
+                if Task.isCancelled || t.isGone { continue }
                 lookupStatus = "Looking up \(i + 1) of \(tracks.count)…"
                 let base = fixes.first { $0.id == t.id }?.proposal ?? TagProposal(t)
-                if let song = await Catalog.lookUp(title: base.title, artist: base.artist, duration: t.duration) {
+                if let song = await Catalog.lookUp(title: base.title, artist: base.artist, duration: t.duration),
+                   !t.isGone {
                     var p = base
                     p.title = song.title
                     p.artist = song.artist
@@ -474,6 +479,11 @@ final class LibraryTidy {
     }
 
     func stopLookUp() { lookupTask?.cancel() }
+
+    /// Called when songs are deleted, so no row or lookup touches them again.
+    func forget(_ ids: Set<UUID>) {
+        fixes.removeAll { ids.contains($0.id) }
+    }
 }
 
 /// Song details from Apple's public iTunes Search API.

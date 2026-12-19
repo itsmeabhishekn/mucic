@@ -55,6 +55,8 @@ final class Player {
     /// Gapless/crossfade bookkeeping for the hand-over to the next song.
     @ObservationIgnored private var chainedIndex: Int?
     @ObservationIgnored private var transitionTriedFor: UUID?
+    /// Songs in a row that could not be opened, so skipping stops after one lap.
+    @ObservationIgnored private var failedLoads = 0
     @ObservationIgnored private var measuring: Set<UUID> = []
 
     var current: Track? { queue.indices.contains(index) ? queue[index] : nil }
@@ -153,6 +155,10 @@ final class Player {
 
     func resume() {
         guard current != nil else { return }
+        // The user chose to play: an old interruption no longer counts, and a
+        // sleep timer that ran out while paused must not pause again.
+        pausedByInterruption = false
+        if let end = sleepEnd, Date() >= end { sleepEnd = nil }
         guard audio.hasFile else { loadCurrent(autoplay: true, at: currentTime); return }
         chainedIndex = nil
         transitionTriedFor = nil
@@ -332,9 +338,18 @@ final class Player {
         transitionTriedFor = nil
         do {
             try audio.load(url: track.fileURL)
+            failedLoads = 0
         } catch {
             isPlaying = false
             changed()
+            // Missing or damaged file: move on, unless every song failed.
+            failedLoads += 1
+            if autoplay, failedLoads < queue.count, (index + 1 < queue.count || repeatMode == .all) {
+                index = (index + 1) % queue.count
+                Task { @MainActor in self.loadCurrent(autoplay: true) }
+            } else {
+                failedLoads = 0
+            }
             return
         }
         audio.setGain(gain(for: track))
@@ -519,10 +534,10 @@ final class Player {
         Task {
             let value = await Task.detached(priority: .utility) { Loudness.measure(url: url) }.value
             // A file that can't be measured stays in `measuring`, so it isn't retried every tick.
-            guard let value else { return }
+            guard let value, !track.isGone else { return }
             measuring.remove(id)
             track.loudness = value
-            if current?.id == id { audio.setGain(gain(for: track)) }
+            if current?.id == id { audio.setGain(gain(for: track), ramp: 2) }
         }
     }
 
@@ -631,6 +646,8 @@ final class Player {
             if isPlaying {
                 pausedByInterruption = true
                 pause()
+            } else {
+                pausedByInterruption = false
             }
         case .ended:
             let opts = AVAudioSession.InterruptionOptions(rawValue: options ?? 0)
@@ -677,7 +694,13 @@ final class Player {
         shuffle = s.shuffle
         repeatMode = RepeatMode(rawValue: s.repeatMode) ?? .off
         guard !queue.isEmpty else { return }
-        index = min(max(0, s.index), queue.count - 1)
-        loadCurrent(autoplay: false, at: s.time)
+        // Find the saved song by id: songs removed since then shift positions.
+        if s.queue.indices.contains(s.index), let i = queue.firstIndex(where: { $0.id == s.queue[s.index] }) {
+            index = i
+            loadCurrent(autoplay: false, at: s.time)
+        } else {
+            index = min(max(0, s.index), queue.count - 1)
+            loadCurrent(autoplay: false)
+        }
     }
 }

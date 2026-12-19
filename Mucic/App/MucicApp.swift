@@ -13,17 +13,28 @@ struct MucicApp: App {
         container = Self.makeContainer()
     }
 
-    /// Opens the library database. If it can't be opened (e.g. a failed upgrade),
-    /// it starts a fresh one; the songs are still in the Music folder and are
-    /// re-added by "Check for new files", which runs on launch.
+    /// Set when the library had to be started fresh at this launch.
+    static var libraryWasReset = false
+
+    /// Opens the library database. If it can't be opened, it tries again once
+    /// (a locked or briefly full phone can cause that). If it still fails, the
+    /// old database is moved aside, not deleted, and a fresh one is started;
+    /// the songs are still in the Music folder and are added back on launch.
     private static func makeContainer() -> ModelContainer {
         let schema = Schema([Track.self, Playlist.self, PlayEvent.self])
         let config = ModelConfiguration(schema: schema)
         if let c = try? ModelContainer(for: schema, configurations: config) { return c }
+        Thread.sleep(forTimeInterval: 0.5)
+        if let c = try? ModelContainer(for: schema, configurations: config) { return c }
+
         let store = config.url
+        let stamp = Int(Date().timeIntervalSince1970)
         for suffix in ["", "-shm", "-wal"] {
-            try? FileManager.default.removeItem(at: URL(fileURLWithPath: store.path + suffix))
+            let from = URL(fileURLWithPath: store.path + suffix)
+            let to = URL(fileURLWithPath: store.path + ".broken-\(stamp)" + suffix)
+            try? FileManager.default.moveItem(at: from, to: to)
         }
+        libraryWasReset = true
         do {
             return try ModelContainer(for: schema, configurations: config)
         } catch {

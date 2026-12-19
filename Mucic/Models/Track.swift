@@ -32,6 +32,9 @@ final class Track {
     var listenedSeconds: Double = 0
     // Added in round 3: measured loudness in dB, for volume normalization.
     var loudness: Double? = nil
+    // Added in round 4: seconds to move synced lyrics by (+ = later), set in
+    // the lyrics sync controls when they run early or late.
+    var lyricsOffset: Double = 0
 
     init(id: UUID, fileName: String, originalName: String, fileSize: Int64, meta: TrackMetadata) {
         self.id = id

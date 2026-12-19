@@ -14,10 +14,16 @@ final class LibraryImporter {
     var lastResult: String?
 
     private enum Mode { case copy, move, adopt }
+    /// Songs opened in mucic while another import was running.
+    @ObservationIgnored private var pending: [URL] = []
 
     /// Songs or folders picked in the Files app, or opened from another app.
     func importItems(_ urls: [URL], into context: ModelContext) {
         guard !urls.isEmpty else { return }
+        if isImporting {
+            pending += urls
+            return
+        }
         run(context: context, quietIfNothing: false) {
             let scoped = urls.filter { $0.startAccessingSecurityScopedResource() }
             let files = ImportHelpers.collectAudioFiles(urls).map { ($0, Mode.copy) }
@@ -115,6 +121,12 @@ final class LibraryImporter {
             lastResult = parts.joined(separator: " · ")
             isImporting = false
             if added > 0 { Haptics.success() }
+            if !pending.isEmpty {
+                let next = pending
+                pending = []
+                importItems(next, into: context)
+                return
+            }
 
             try? await Task.sleep(for: .seconds(4))
             if !isImporting { lastResult = nil }
@@ -128,11 +140,25 @@ enum LibraryActions {
     static func delete(_ tracks: [Track], context: ModelContext, player: Player) {
         let ids = Set(tracks.map(\.id))
         player.forget(ids)
+        LibraryTidy.shared.forget(ids)
         for t in tracks {
             try? FileManager.default.removeItem(at: t.fileURL)
             context.delete(t)
         }
         try? context.save()
+    }
+
+    /// Songs whose file was deleted or moved away in the Files app can't
+    /// play any more: take them out of the library. Returns how many.
+    @discardableResult
+    static func removeMissing(context: ModelContext, player: Player) -> Int {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: LibraryStore.musicFolder.path) else { return 0 }
+        let tracks = (try? context.fetch(FetchDescriptor<Track>())) ?? []
+        let gone = tracks.filter { !fm.fileExists(atPath: $0.fileURL.path) }
+        guard !gone.isEmpty else { return 0 }
+        delete(gone, context: context, player: player)
+        return gone.count
     }
 }
 

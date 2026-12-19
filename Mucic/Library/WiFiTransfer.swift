@@ -15,6 +15,9 @@ final class WiFiTransferServer: @unchecked Sendable {
 
     /// Called on a background queue with the saved file's name.
     var onFileReceived: (@Sendable (String) -> Void)?
+    /// Called on a background queue when the listener is ready, waiting or failed.
+    /// Network.framework reports a busy port here, not by throwing.
+    var onState: (@Sendable (NWListener.State) -> Void)?
 
     static let allowedExtensions = ImportHelpers.audioExtensions.union(["lrc"])
 
@@ -28,6 +31,7 @@ final class WiFiTransferServer: @unchecked Sendable {
             guard let self else { connection.cancel(); return }
             HTTPConnection(connection: connection, server: self).start(on: self.queue)
         }
+        l.stateUpdateHandler = { [weak self] state in self?.onState?(state) }
         l.start(queue: queue)
         listener = l
     }
@@ -86,6 +90,7 @@ private final class HTTPConnection: @unchecked Sendable {
     private var tempURL: URL?
     private var finalURL: URL?
     private var remaining = 0
+    private var writeFailed = false
     private var retainSelf: HTTPConnection?
 
     init(connection: NWConnection, server: WiFiTransferServer) {
@@ -135,6 +140,11 @@ private final class HTTPConnection: @unchecked Sendable {
                   let dest = server.destination(for: name) else {
                 return respond(400, "application/json", Data(#"{"ok":false,"error":"Not an audio file"}"#.utf8))
             }
+            let free = (try? URL.documentsDirectory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
+                .volumeAvailableCapacityForImportantUsage ?? .max
+            guard Int64(length) < free - 200_000_000 else {
+                return respond(507, "application/json", Data(#"{"ok":false,"error":"Not enough space on the iPhone"}"#.utf8))
+            }
             let temp = server.uploadFolder.appending(path: ".\(UUID().uuidString).part")
             FileManager.default.createFile(atPath: temp.path, contents: nil)
             guard let h = try? FileHandle(forWritingTo: temp) else {
@@ -145,7 +155,7 @@ private final class HTTPConnection: @unchecked Sendable {
             finalURL = dest
             remaining = length
             write(body)
-            if remaining <= 0 { finishUpload() } else { readBody() }
+            if writeFailed { abortUpload() } else if remaining <= 0 { finishUpload() } else { readBody() }
         default:
             respond(404, "text/plain", Data("Not found".utf8))
         }
@@ -154,7 +164,9 @@ private final class HTTPConnection: @unchecked Sendable {
     private func readBody() {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { [self] data, _, done, error in
             if let data { write(data) }
-            if remaining <= 0 {
+            if writeFailed {
+                abortUpload()
+            } else if remaining <= 0 {
                 finishUpload()
             } else if error != nil || done {
                 abortUpload()
@@ -167,7 +179,11 @@ private final class HTTPConnection: @unchecked Sendable {
     private func write(_ data: Data) {
         guard remaining > 0, !data.isEmpty else { return }
         let chunk = data.prefix(remaining)
-        try? handle?.write(contentsOf: chunk)
+        do {
+            try handle?.write(contentsOf: chunk)
+        } catch {
+            writeFailed = true  // e.g. the phone ran out of space
+        }
         remaining -= chunk.count
     }
 
@@ -190,7 +206,7 @@ private final class HTTPConnection: @unchecked Sendable {
     }
 
     private func respond(_ status: Int, _ type: String, _ body: Data) {
-        let reason = [200: "OK", 400: "Bad Request", 404: "Not Found", 500: "Server Error"][status] ?? "OK"
+        let reason = [200: "OK", 400: "Bad Request", 404: "Not Found", 500: "Server Error", 507: "Insufficient Storage"][status] ?? "OK"
         let head = "HTTP/1.1 \(status) \(reason)\r\nContent-Type: \(type)\r\nContent-Length: \(body.count)\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n"
         connection.send(content: Data(head.utf8) + body, completion: .contentProcessed { [self] _ in close() })
     }
@@ -243,7 +259,7 @@ private final class HTTPConnection: @unchecked Sendable {
       const st=li.querySelector('.st'),bar=li.querySelector('i'),x=new XMLHttpRequest();
       x.open('POST','/upload?name='+encodeURIComponent(f.name));
       x.upload.onprogress=e=>{if(e.lengthComputable){const p=Math.round(e.loaded/e.total*100);bar.style.width=p+'%';st.textContent=p+'%'}};
-      x.onload=()=>{const ok=x.status==200;st.textContent=ok?'Sent ✓':'Skipped (not audio)';st.className='st '+(ok?'done':'fail');bar.style.width='100%';busy=false;next()};
+      x.onload=()=>{const ok=x.status==200;let msg='Failed';try{const j=JSON.parse(x.responseText);if(j.error)msg=j.error}catch(e){}st.textContent=ok?'Sent ✓':msg;st.className='st '+(ok?'done':'fail');bar.style.width='100%';busy=false;next()};
       x.onerror=()=>{st.textContent='Failed. Is the phone screen still open?';st.className='st fail';busy=false;next()};
       x.send(f)}
     </script></body></html>
@@ -255,6 +271,7 @@ struct WiFiTransferView: View {
     @Environment(LibraryImporter.self) private var importer
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @State private var server = WiFiTransferServer()
     @State private var address: String?
     @State private var problem: String?
@@ -329,6 +346,10 @@ struct WiFiTransferView: View {
             }
         }
         .onAppear(perform: start)
+        // iOS stops the listener while mucic is in the background.
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { start() }
+        }
         .onDisappear {
             server.stop()
             scanTask?.cancel()
@@ -350,14 +371,44 @@ struct WiFiTransferView: View {
                 scheduleImport()
             }
         }
-        for port: UInt16 in [8080, 8081, 8888, 9090] {
-            if (try? server.start(port: port)) != nil {
-                address = port == 80 ? "http://\(ip)" : "http://\(ip):\(port)"
-                UIApplication.shared.isIdleTimerDisabled = true
-                return
+        address = nil
+        tryPort(0, ip: ip)
+    }
+
+    private static let ports: [UInt16] = [8080, 8081, 8888, 9090]
+
+    /// Starts on the first free port. The address is shown only once the
+    /// listener is really ready.
+    private func tryPort(_ i: Int, ip: String) {
+        guard i < Self.ports.count else {
+            address = nil
+            problem = "Couldn't start Wi-Fi Transfer. Try closing and reopening mucic."
+            return
+        }
+        let port = Self.ports[i]
+        server.onState = { state in
+            Task { @MainActor in
+                switch state {
+                case .ready:
+                    address = "http://\(ip):\(port)"
+                    problem = nil
+                    UIApplication.shared.isIdleTimerDisabled = true
+                case .failed:
+                    server.stop()
+                    tryPort(i + 1, ip: ip)
+                case .waiting:
+                    address = nil
+                    problem = "Wi-Fi Transfer can't use the network. Check Settings › Privacy & Security › Local Network › mucic is on, then come back here."
+                default:
+                    break
+                }
             }
         }
-        problem = "Couldn't start Wi-Fi Transfer. Try closing and reopening mucic."
+        do {
+            try server.start(port: port)
+        } catch {
+            tryPort(i + 1, ip: ip)
+        }
     }
 
     /// Imports a couple of seconds after the last file arrives.

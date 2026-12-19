@@ -8,6 +8,7 @@ struct RootView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.scenePhase) private var scenePhase
     @State private var showNowPlaying = false
+    @State private var showResetNote = MucicApp.libraryWasReset
 
     var body: some View {
         TabView {
@@ -34,6 +35,7 @@ struct RootView: View {
         }
         .task {
             OnlineLookup.resetFailedLyricsLookups(in: context)
+            LibraryActions.removeMissing(context: context, player: player)
             player.restore(context: context)
             importer.scanForNewFiles(context: context)
             await AppExpiry.scheduleReminders()
@@ -49,6 +51,11 @@ struct RootView: View {
         .modifier(TrackActionPresenter(actions: actions))
         .onOpenURL { url in
             importer.importItems([url], into: context)
+        }
+        .alert("Library started fresh", isPresented: $showResetNote) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("mucic couldn't open its library database, so it started a new one. Your songs are being added back; playlists and play counts from before could not be read. The old database was kept, not deleted.")
         }
         .tint(Theme.accent)
         .background(Theme.background.ignoresSafeArea())

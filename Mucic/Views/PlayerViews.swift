@@ -65,8 +65,10 @@ struct NowPlayingView: View {
     @Environment(Player.self) private var player
     @Environment(\.dismiss) private var dismiss
     @State private var showQueue = false
-    @State private var showAddToPlaylist = false
-    @State private var showEdit = false
+    /// The song the sheet was opened for. Kept fixed, so the sheet doesn't
+    /// switch to the next song when this one ends while it is open.
+    @State private var addingToPlaylist: Track?
+    @State private var editing: Track?
     @State private var showEQ = false
     @State private var showLyrics = false
     @State private var ambient = false
@@ -98,9 +100,12 @@ struct NowPlayingView: View {
         .simultaneousGesture(
             DragGesture(minimumDistance: 20)
                 .onChanged { v in
+                    // With lyrics open, a downward drag scrolls them instead.
+                    guard !(showLyrics && !ambient) else { return }
                     if v.translation.height > abs(v.translation.width) { dragOffset = max(0, v.translation.height) }
                 }
                 .onEnded { v in
+                    guard !(showLyrics && !ambient) else { dragOffset = 0; return }
                     if v.translation.height > 140 && abs(v.translation.width) < v.translation.height {
                         dismiss()
                     } else {
@@ -111,12 +116,8 @@ struct NowPlayingView: View {
         .statusBarHidden(ambient)
         .persistentSystemOverlays(ambient ? .hidden : .automatic)
         .sheet(isPresented: $showQueue) { QueueView().environment(player) }
-        .sheet(isPresented: $showAddToPlaylist) {
-            if let t = player.current { AddToPlaylistSheet(tracks: [t]) }
-        }
-        .sheet(isPresented: $showEdit) {
-            if let t = player.current { EditTrackSheet(track: t) }
-        }
+        .sheet(item: $addingToPlaylist) { t in AddToPlaylistSheet(tracks: [t]) }
+        .sheet(item: $editing) { t in EditTrackSheet(track: t) }
         .sheet(isPresented: $showEQ) {
             NavigationStack { EqualizerView() }
                 .environment(player)
@@ -237,8 +238,8 @@ struct NowPlayingView: View {
                 }
                 Button("Equalizer", systemImage: "slider.vertical.3") { showEQ = true }
                 SpeedMenu()
-                Button("Add to Playlist…", systemImage: "music.note.list") { showAddToPlaylist = true }
-                Button("Edit Info", systemImage: "pencil") { showEdit = true }
+                Button("Add to Playlist…", systemImage: "music.note.list") { addingToPlaylist = player.current }
+                Button("Edit Info", systemImage: "pencil") { editing = player.current }
                 Button("Show Queue", systemImage: "list.bullet") { showQueue = true }
             } label: {
                 Image(systemName: "ellipsis").font(.title3.weight(.semibold)).frame(width: 44, height: 44)

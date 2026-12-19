@@ -50,6 +50,7 @@ final class AudioEngine {
     private var fadingDeck: Deck?
     /// Volume for the current song (volume normalization).
     private var activeGain: Float = 1
+    private var gainRamp: Task<Void, Never>?
 
     var onFinished: (() -> Void)?
     /// A gapless (chained) song just started.
@@ -324,9 +325,27 @@ final class AudioEngine {
     // MARK: Sound settings
 
     /// Volume for the current song (used by volume normalization).
-    func setGain(_ gain: Float) {
-        activeGain = min(max(gain, 0), 1)
-        if fadingDeck == nil { active.node.volume = activeGain }
+    /// With `ramp`, glides to the new volume over that many seconds, so a
+    /// change in the middle of a song isn't a sudden jump.
+    func setGain(_ gain: Float, ramp: Double = 0) {
+        let target = min(max(gain, 0), 1)
+        gainRamp?.cancel()
+        gainRamp = nil
+        activeGain = target
+        guard fadingDeck == nil else { return }
+        let node = active.node
+        let start = node.volume
+        guard ramp > 0, abs(start - target) > 0.01 else { node.volume = target; return }
+        gainRamp = Task { [weak self] in
+            let began = Date()
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(33))
+                guard let self, !Task.isCancelled, self.fadingDeck == nil, self.active.node === node else { return }
+                let p = Float(min(1, Date().timeIntervalSince(began) / ramp))
+                node.volume = start + (target - start) * p
+                if p >= 1 { return }
+            }
+        }
     }
 
     func setRate(_ rate: Float) {

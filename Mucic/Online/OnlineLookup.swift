@@ -38,10 +38,14 @@ final class OnlineLookup {
         let id = track.id
         searchingLyrics.insert(id)
         defer { searchingLyrics.remove(id) }
+        let result = await Self.fetchLyrics(title: track.title, artist: track.artist,
+                                            album: track.album, duration: track.duration)
+        // Offline or a server error: try again another time.
+        guard !track.isGone, !result.failed else { return false }
         track.lyricsLookedUp = true
-        guard let text = await Self.fetchLyrics(title: track.title, artist: track.artist,
-                                                 album: track.album, duration: track.duration) else { return false }
+        guard case .found(let text) = result else { return false }
         track.lyrics = text
+        track.lyricsOffset = 0  // a timing fix for other lyrics wouldn't fit these
         return true
     }
 
@@ -85,8 +89,10 @@ final class OnlineLookup {
 
     @discardableResult
     func findArtwork(_ track: Track) async -> Bool {
+        let result = await Self.fetchArtwork(artist: track.artist, album: track.album, title: track.title)
+        guard !track.isGone, !result.failed else { return false }
         track.artworkLookedUp = true
-        guard let data = await Self.fetchArtwork(artist: track.artist, album: track.album, title: track.title) else { return false }
+        guard case .found(let data) = result else { return false }
         track.artwork = data
         ArtworkCache.shared.invalidate(track.id)
         return true
@@ -106,8 +112,11 @@ final class OnlineLookup {
             var found = 0
             for (i, group) in albums.enumerated() {
                 batchStatus = "Searching \(i + 1) of \(albums.count)…"
-                guard let first = group.first else { continue }
-                if let data = await Self.fetchArtwork(artist: first.artist, album: first.album, title: first.title) {
+                guard let first = group.first(where: { !$0.isGone }) else { continue }
+                let result = await Self.fetchArtwork(artist: first.artist, album: first.album, title: first.title)
+                let group = group.filter { !$0.isGone }
+                if result.failed { continue }
+                if case .found(let data) = result {
                     for t in group {
                         t.artwork = data
                         t.artworkLookedUp = true
@@ -134,7 +143,7 @@ final class OnlineLookup {
 
     /// Tries several searches on lrclib.net, from exact to loose, and accepts
     /// a match only if its length is close to the song's. Synced lyrics win.
-    nonisolated static func fetchLyrics(title: String, artist: String, album: String, duration: Double) async -> String? {
+    nonisolated static func fetchLyrics(title: String, artist: String, album: String, duration: Double) async -> LookupResult<String> {
         struct Hit: Decodable {
             let trackName: String?
             let artistName: String?
@@ -148,7 +157,8 @@ final class OnlineLookup {
 
         let cleanTitle = LyricsQuery.cleanTitle(title)
         let mainArtist = LyricsQuery.mainArtist(artist)
-        guard !cleanTitle.isEmpty else { return nil }
+        guard !cleanTitle.isEmpty else { return .notFound }
+        var failed = false
 
         func fits(_ h: Hit) -> Bool {
             guard h.text != nil else { return false }
@@ -174,9 +184,12 @@ final class OnlineLookup {
                 URLQueryItem(name: "album_name", value: al),
                 URLQueryItem(name: "duration", value: String(Int(duration.rounded()))),
             ]
-            if let url = c.url, let data = await get(url),
+            guard let url = c.url else { continue }
+            let got = await fetch(url)
+            if case .failed = got { failed = true }
+            if case .data(let data) = got,
                let hit = try? JSONDecoder().decode(Hit.self, from: data), let text = hit.text {
-                return text
+                return .found(text)
             }
         }
 
@@ -191,41 +204,80 @@ final class OnlineLookup {
         for items in searches {
             var c = URLComponents(string: "https://lrclib.net/api/search")!
             c.queryItems = items
-            if let url = c.url, let data = await get(url),
+            guard let url = c.url else { continue }
+            let got = await fetch(url)
+            if case .failed = got { failed = true }
+            if case .data(let data) = got,
                let hits = try? JSONDecoder().decode([Hit].self, from: data), let text = best(hits) {
-                return text
+                return .found(text)
             }
         }
-        return nil
+        return failed ? .failed : .notFound
     }
 
-    nonisolated static func fetchArtwork(artist: String, album: String, title: String) async -> Data? {
+    nonisolated static func fetchArtwork(artist: String, album: String, title: String) async -> LookupResult<Data> {
         struct Response: Decodable {
             struct Item: Decodable { let artworkUrl100: String? }
             let results: [Item]
         }
         let useAlbum = !album.isEmpty
         let term = [artist, useAlbum ? album : title].filter { !$0.isEmpty }.joined(separator: " ")
-        guard !term.isEmpty else { return nil }
+        guard !term.isEmpty else { return .notFound }
         var c = URLComponents(string: "https://itunes.apple.com/search")!
         c.queryItems = [
             URLQueryItem(name: "term", value: term),
             URLQueryItem(name: "entity", value: useAlbum ? "album" : "song"),
             URLQueryItem(name: "limit", value: "1"),
         ]
-        guard let url = c.url, let data = await get(url),
-              let r = try? JSONDecoder().decode(Response.self, from: data),
+        guard let url = c.url else { return .notFound }
+        let search = await fetch(url)
+        guard case .data(let data) = search else { return search.isFailure ? .failed : .notFound }
+        guard let r = try? JSONDecoder().decode(Response.self, from: data),
               let small = r.results.first?.artworkUrl100,
-              let big = URL(string: small.replacingOccurrences(of: "100x100bb", with: "800x800bb")),
-              let image = await get(big) else { return nil }
-        return ImportHelpers.downscale(image)
+              let big = URL(string: small.replacingOccurrences(of: "100x100bb", with: "800x800bb")) else { return .notFound }
+        let image = await fetch(big)
+        guard case .data(let bytes) = image else { return image.isFailure ? .failed : .notFound }
+        guard let small800 = ImportHelpers.downscale(bytes) else { return .notFound }
+        return .found(small800)
+    }
+
+    nonisolated static func fetch(_ url: URL) async -> Fetched {
+        guard let (data, response) = try? await session.data(from: url),
+              let http = response as? HTTPURLResponse else { return .failed }
+        switch http.statusCode {
+        case 200: return .data(data)
+        case 429, 500...: return .failed
+        default: return .missing
+        }
     }
 
     nonisolated static func get(_ url: URL) async -> Data? {
-        guard let (data, response) = try? await session.data(from: url),
-              let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
-        return data
+        if case .data(let d) = await fetch(url) { return d }
+        return nil
     }
+}
+
+/// The answer to one web request.
+enum Fetched: Sendable {
+    case data(Data)
+    /// The server answered, but there was nothing (404 and the like).
+    case missing
+    /// No answer: offline, a timeout, or a server error. Worth retrying later.
+    case failed
+    var isFailure: Bool { if case .failed = self { return true }; return false }
+}
+
+enum LookupResult<T: Sendable>: Sendable {
+    case found(T)
+    case notFound
+    /// Offline or the server didn't answer: don't remember it as "not found".
+    case failed
+    var failed: Bool { if case .failed = self { return true }; return false }
+}
+
+extension Track {
+    /// Deleted from the library (also after the deletion was saved).
+    var isGone: Bool { isDeleted || modelContext == nil }
 }
 
 /// Turns messy file tags into something a lyrics search can match.

@@ -54,6 +54,7 @@ A free Apple ID signs apps for 7 days. [SideStore](https://sidestore.io) re-sign
 - [x] **Round 3:** gapless playback, crossfade (with albums kept gapless), volume normalization, Wi-Fi transfer from a computer
 - [x] **Library clean-up:** duplicate finder (keeps the best copy, moves plays and playlists to it), tidy-up for messy titles and split albums, album info lookup online
 - [x] **Expiry reminder + SideStore source:** shows when the signature runs out, reminds you a day before; SideStore can install and update mucic
+- [x] **Bug sweep + lyrics sync:** a second full code review (13 fixes), and a per-song timing fix for synced lyrics that run early or late
 - [ ] **Round 4: experiments:** Home Screen widget, Live Activity / Dynamic Island
 
 ## How it's built

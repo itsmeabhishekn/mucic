@@ -70,10 +70,17 @@ struct EditTrackSheet: View {
                         Label(searchingLyrics ? "Searching…" : "Find Lyrics Online", systemImage: "magnifyingglass")
                     }
                     .disabled(searchingLyrics)
+                    if track.lyricsOffset != 0 {
+                        HStack {
+                            LabeledContent("Timing fix", value: "\(SyncedLyrics.format(track.lyricsOffset)) · \(SyncedLyrics.meaning(track.lyricsOffset))")
+                            Button("Reset") { track.lyricsOffset = 0 }
+                                .buttonStyle(.borderless)
+                        }
+                    }
                 } header: {
                     Text("Lyrics")
                 } footer: {
-                    Text("Plain text, or synced LRC lines like [01:23.45] Hello.")
+                    Text("Plain text, or synced LRC lines like [01:23.45] Hello. If synced lyrics run early or late, tap Sync above the lyrics in Now Playing.")
                 }
 
                 Section("File") {
