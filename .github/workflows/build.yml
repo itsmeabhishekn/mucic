@@ -42,7 +42,10 @@ jobs:
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             CURRENT_PROJECT_VERSION=${{ github.run_number }} \
             build 2>&1 | tee build.log | grep -E "error:|warning: .*(deprecated|never)|\*\* BUILD" || true
-          test -d build/Build/Products/Release-iphoneos/mucic.app
+          # The .app folder exists even when compiling fails; the binary and
+          # the success line only exist when it worked.
+          grep -q "BUILD SUCCEEDED" build.log
+          test -f build/Build/Products/Release-iphoneos/mucic.app/mucic
 
       - name: Report compile errors
         if: failure()

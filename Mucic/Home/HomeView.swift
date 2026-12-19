@@ -8,6 +8,8 @@ struct HomeView: View {
     @Query(sort: \PlayEvent.date, order: .reverse) private var events: [PlayEvent]
     @AppStorage("home.shuffle") private var shuffleCount = 0
     @State private var result = Discover.Result()
+    /// What the shelves were built for; coming back to Home doesn't rebuild them.
+    @State private var builtKey = ""
 
     var body: some View {
         NavigationStack {
@@ -26,7 +28,13 @@ struct HomeView: View {
                                 .padding(.horizontal, 16)
                         }
                         ForEach(result.shelves) { shelf in
-                            ShelfView(shelf: shelf, onShuffle: shelf.id == "try" ? reshuffle : nil)
+                            // Songs deleted since the shelves were built are left out.
+                            let live = shelf.tracks.filter { !$0.isGone }
+                            if !live.isEmpty || shelf.id == "try" {
+                                ShelfView(shelf: Discover.Shelf(id: shelf.id, title: shelf.title,
+                                                                subtitle: shelf.subtitle, tracks: live),
+                                          onShuffle: shelf.id == "try" ? reshuffle : nil)
+                            }
                         }
                         NavigationLink {
                             StatsScreen()
@@ -55,10 +63,13 @@ struct HomeView: View {
 
     /// Picks change once a day, on 🔀, and when songs are added or removed.
     private var rebuildKey: String {
-        "\(Discover.dayNumber)-\(shuffleCount)-\(tracks.count)"
+        let ids = tracks.reduce(0) { $0 ^ $1.id.hashValue }
+        return "\(Discover.dayNumber)-\(shuffleCount)-\(tracks.count)-\(ids)"
     }
 
     private func rebuild() {
+        guard rebuildKey != builtKey else { return }
+        builtKey = rebuildKey
         let seed = Discover.dayNumber &* 1_000_003 &+ UInt64(max(0, shuffleCount))
         result = Discover.build(tracks: tracks, events: Array(events.prefix(3000)),
                                 lastPlayed: continueTrack, seed: seed)

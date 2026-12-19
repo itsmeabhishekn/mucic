@@ -141,6 +141,7 @@ struct NowPlayingView: View {
                 Spacer(minLength: 12)
                 if showLyrics, let t = player.current {
                     LyricsView(track: t, color: accent)
+                        .id(t.id)  // a new song starts with sync mode closed
                         .frame(height: artSize + 40)
                 } else {
                     artwork(size: artSize)

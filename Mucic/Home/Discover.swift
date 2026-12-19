@@ -21,7 +21,6 @@ enum Discover {
 
     static func build(tracks: [Track], events: [PlayEvent], lastPlayed: Track?, seed: UInt64) -> Result {
         guard !tracks.isEmpty else { return Result() }
-        var rng = SeededRandom(seed: seed)
         let byID = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let now = Date()
         var result = Result()
@@ -30,7 +29,7 @@ enum Discover {
         let recentCutoff = now.addingTimeInterval(-3 * 86400)
         let fresh = tracks.filter { ($0.lastPlayed ?? .distantPast) < recentCutoff }
         let pool = fresh.count >= 10 ? fresh : tracks
-        let tryThese = weightedPick(pool, count: 12, rng: &rng) { t in
+        let tryThese = weightedPick(pool, count: 12, seed: seed) { t in
             (1 / (1 + Double(t.playCount))) * (t.isFavorite ? 1.5 : 1)
         }
         result.shelves.append(Shelf(id: "try", title: "Try these", subtitle: "Picked from your library", tracks: tryThese))
@@ -41,7 +40,7 @@ enum Discover {
             let together = playedTogether(with: seedTrack.id, events: events, byID: byID)
             var picks = together
             if picks.count < 6 {
-                picks += similarByTags(to: seedTrack, in: tracks, excluding: Set(picks.map(\.id)), rng: &rng)
+                picks += similarByTags(to: seedTrack, in: tracks, excluding: Set(picks.map(\.id)), seed: seed)
             }
             picks = Array(picks.prefix(12))
             if picks.count >= 3 {
@@ -68,7 +67,7 @@ enum Discover {
         let forgotten = tracks.filter {
             ($0.playCount >= 3 || $0.isFavorite) && ($0.lastPlayed ?? .distantPast) < twoMonthsAgo
         }
-        let forgottenPicks = weightedPick(forgotten, count: 12, rng: &rng) { Double($0.playCount) + ($0.isFavorite ? 5 : 1) }
+        let forgottenPicks = weightedPick(forgotten, count: 12, seed: seed &+ 1) { Double($0.playCount) + ($0.isFavorite ? 5 : 1) }
         if forgottenPicks.count >= 3 {
             result.shelves.append(Shelf(id: "forgotten", title: "Forgotten favourites",
                                         subtitle: "Not played in a while", tracks: forgottenPicks))
@@ -107,31 +106,32 @@ enum Discover {
 
     /// Fallback when there is little history: same artist, then same genre.
     private static func similarByTags(to t: Track, in tracks: [Track], excluding: Set<UUID>,
-                                      rng: inout SeededRandom) -> [Track] {
+                                      seed: UInt64) -> [Track] {
+        func mixed(_ list: [Track]) -> [Track] { list.sorted { unit($0.id, seed) < unit($1.id, seed) } }
         let artist = Duplicates.fold(LyricsQuery.mainArtist(t.artist))
         let genre = t.genre.lowercased()
         var out: [Track] = []
         if !artist.isEmpty {
-            out += tracks.filter {
+            out += mixed(tracks.filter {
                 $0.id != t.id && !excluding.contains($0.id)
                     && Duplicates.fold(LyricsQuery.mainArtist($0.artist)) == artist
-            }.shuffled(using: &rng)
+            })
         }
         if !genre.isEmpty, out.count < 8 {
             let have = Set(out.map(\.id)).union(excluding)
-            out += tracks.filter { $0.id != t.id && !have.contains($0.id) && $0.genre.lowercased() == genre }
-                .shuffled(using: &rng)
+            out += mixed(tracks.filter { $0.id != t.id && !have.contains($0.id) && $0.genre.lowercased() == genre })
         }
         return Array(out.prefix(10))
     }
 
     /// Random picks without repeats, where a higher weight means more likely.
-    private static func weightedPick(_ items: [Track], count: Int, rng: inout SeededRandom,
+    /// Each song's random number comes from the seed and its own id, so
+    /// playing one suggestion doesn't reshuffle all the others.
+    private static func weightedPick(_ items: [Track], count: Int, seed: UInt64,
                                      weight: (Track) -> Double) -> [Track] {
         let keyed = items.map { t -> (Double, Track) in
             let w = max(weight(t), 0.0001)
-            let u = Double.random(in: 0.000001..<1, using: &rng)
-            return (pow(u, 1 / w), t)
+            return (pow(unit(t.id, seed), 1 / w), t)
         }
         return keyed.sorted { $0.0 > $1.0 }.prefix(count).map(\.1)
     }
@@ -143,15 +143,17 @@ enum Discover {
     }
 }
 
-/// A small, repeatable random number generator (SplitMix64).
-struct SeededRandom: RandomNumberGenerator {
-    private var state: UInt64
-    init(seed: UInt64) { state = seed &+ 0x9E37_79B9_7F4A_7C15 }
-    mutating func next() -> UInt64 {
-        state &+= 0x9E37_79B9_7F4A_7C15
-        var z = state
+extension Discover {
+    /// A repeatable random number in (0, 1) for one song and one seed.
+    nonisolated static func unit(_ id: UUID, _ seed: UInt64) -> Double {
+        let b = id.uuid
+        let hi = [b.0, b.1, b.2, b.3, b.4, b.5, b.6, b.7].reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
+        let lo = [b.8, b.9, b.10, b.11, b.12, b.13, b.14, b.15].reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
+        // SplitMix64 finaliser.
+        var z = hi ^ (lo &* 0x9E37_79B9_7F4A_7C15) ^ (seed &* 0xD1B5_4A32_D192_ED03)
         z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
         z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-        return z ^ (z >> 31)
+        z ^= z >> 31
+        return (Double(z >> 11) + 0.5) / Double(UInt64(1) << 53)
     }
 }

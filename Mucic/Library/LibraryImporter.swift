@@ -56,6 +56,16 @@ final class LibraryImporter {
         }
     }
 
+    /// Starts on songs that were opened while another import ran.
+    @discardableResult
+    private func importPending(into context: ModelContext) -> Bool {
+        guard !pending.isEmpty else { return false }
+        let next = pending
+        pending = []
+        importItems(next, into: context)
+        return true
+    }
+
     private func run(context: ModelContext, quietIfNothing: Bool,
                      collect: @escaping () -> ([(URL, Mode)], () -> Void)) {
         guard !isImporting else { return }
@@ -69,6 +79,7 @@ final class LibraryImporter {
 
             if files.isEmpty && quietIfNothing {
                 isImporting = false
+                importPending(into: context)
                 return
             }
 
@@ -121,12 +132,7 @@ final class LibraryImporter {
             lastResult = parts.joined(separator: " · ")
             isImporting = false
             if added > 0 { Haptics.success() }
-            if !pending.isEmpty {
-                let next = pending
-                pending = []
-                importItems(next, into: context)
-                return
-            }
+            if importPending(into: context) { return }
 
             try? await Task.sleep(for: .seconds(4))
             if !isImporting { lastResult = nil }
