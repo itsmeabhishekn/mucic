@@ -168,6 +168,7 @@ struct SettingsView: View {
                     Link("mucic on GitHub", destination: URL(string: "https://github.com/itsmeabhishekn/mucic")!)
                 }
             }
+            .themed()
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -246,6 +247,7 @@ struct EqualizerView: View {
                 }
             }
         }
+        .themed()
         .navigationTitle("Equalizer")
         .navigationBarTitleDisplayMode(.inline)
         .disabled(false)

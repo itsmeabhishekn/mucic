@@ -553,6 +553,7 @@ struct QueueView: View {
                     .onDelete { player.removeUpNext(at: $0) }
                 }
             }
+            .themed()
             .navigationTitle("Queue")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

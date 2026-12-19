@@ -319,6 +319,7 @@ struct WiFiTransferView: View {
                 }
                 .frame(maxWidth: .infinity)
             }
+            .themed()
             .navigationTitle("Wi-Fi Transfer")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

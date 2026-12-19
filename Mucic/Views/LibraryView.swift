@@ -40,6 +40,7 @@ struct LibraryView: View {
                     }
                 }
             }
+            .themed()
             .navigationTitle("mucic")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -174,6 +175,7 @@ struct LibraryView: View {
         } actions: {
             Button("Import Songs") { openPicker([.audio]) }
                 .buttonStyle(.borderedProminent)
+                .foregroundStyle(Theme.onAccent)
             Button("Import a Folder") { openPicker([.folder]) }
             Button("Wi-Fi Transfer from Computer") { showWiFi = true }
         }
@@ -281,6 +283,7 @@ struct AlbumDetailView: View {
             TrackListRows(tracks: album.tracks, numbered: true)
         }
         .listStyle(.plain)
+        .themed()
         .navigationBarTitleDisplayMode(.inline)
         .trackSelection(album.tracks, selection: $selection, isSelecting: $isSelecting)
     }
@@ -328,6 +331,7 @@ struct ArtistDetailView: View {
             }
         }
         .listStyle(.plain)
+        .themed()
         .navigationTitle(artist.name)
         .trackSelection(artist.tracks, selection: $selection, isSelecting: $isSelecting)
     }

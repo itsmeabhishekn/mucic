@@ -125,6 +125,7 @@ struct TrackListScreen: View {
             TrackListRows(tracks: tracks)
         }
         .listStyle(.plain)
+        .themed()
         .navigationTitle(title)
         .trackSelection(tracks, selection: $selection, isSelecting: $isSelecting)
     }

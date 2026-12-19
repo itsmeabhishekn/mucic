@@ -64,6 +64,7 @@ struct SearchView: View {
                 }
             }
             .listStyle(.plain)
+            .themed()
             .navigationTitle("Search")
             .searchable(text: $text, prompt: "Songs, albums, artists")
         }

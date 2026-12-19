@@ -21,6 +21,7 @@ struct StatsView: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .themed()
             .navigationTitle("Stats")
         }
     }

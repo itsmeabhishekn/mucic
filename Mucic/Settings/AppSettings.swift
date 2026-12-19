@@ -29,7 +29,7 @@ enum AccentChoice: String, CaseIterable, Identifiable {
         case .coral: Color(red: 1.00, green: 0.50, blue: 0.40)
         case .amber: Color(red: 1.00, green: 0.75, blue: 0.30)
         case .lime: Color(red: 0.65, green: 0.90, blue: 0.35)
-        case .mono: Color(white: 0.92)
+        case .mono: Color(white: 0.78)
         }
     }
 }

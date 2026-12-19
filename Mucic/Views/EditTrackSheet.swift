@@ -82,6 +82,7 @@ struct EditTrackSheet: View {
                     LabeledContent("Plays", value: "\(track.playCount)")
                 }
             }
+            .themed()
             .navigationTitle("Edit Info")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

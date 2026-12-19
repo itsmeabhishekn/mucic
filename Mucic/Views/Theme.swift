@@ -8,11 +8,22 @@ import UIKit
 enum Theme {
     static var accent: Color { AppSettings.shared.accent.color }
     static var background: Color { AppSettings.shared.background.color }
+    /// Text on a filled accent button. Every accent is light, so dark text reads best.
+    static let onAccent = Color.black
 
     /// Accent for the playing song: from its artwork if that setting is on.
     static func accent(for track: Track?) -> Color {
         guard AppSettings.shared.artColors, let track, let c = ArtColor.shared.color(for: track) else { return accent }
         return c
+    }
+}
+
+extension View {
+    /// Shows the chosen background behind a screen. Lists and forms paint
+    /// their own opaque background, which would hide it, so that is turned off.
+    func themed() -> some View {
+        scrollContentBackground(.hidden)
+            .background(Theme.background.ignoresSafeArea())
     }
 }
 

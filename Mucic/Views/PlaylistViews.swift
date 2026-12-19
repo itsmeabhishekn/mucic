@@ -46,6 +46,7 @@ struct PlaylistsView: View {
                     }
                 }
             }
+            .themed()
             .navigationTitle("Playlists")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -139,6 +140,7 @@ struct FavoritesView: View {
                 TrackListScreen(title: "Favorites", tracks: favorites)
             }
         }
+        .themed()
         .navigationTitle("Favorites")
     }
 }
@@ -182,6 +184,7 @@ struct PlaylistDetailView: View {
             .onDelete { playlist.trackIDs.remove(atOffsets: $0) }
         }
         .listStyle(.plain)
+        .themed()
         .navigationTitle($playlist.name)
         .navigationBarTitleDisplayMode(.inline)
         .modifier(TrackSelection(
@@ -232,6 +235,7 @@ struct AddToPlaylistSheet: View {
                     }
                 }
             }
+            .themed()
             .navigationTitle("Add to Playlist")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

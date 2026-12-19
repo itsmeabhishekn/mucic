@@ -52,6 +52,7 @@ struct DuplicatesView: View {
                 }
             }
         }
+        .themed()
         .navigationTitle("Duplicates")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -148,6 +149,7 @@ struct DuplicatesHint: View {
             Spacer()
             Button("Review", action: onReview)
                 .buttonStyle(.borderedProminent)
+                .foregroundStyle(Theme.onAccent)
                 .controlSize(.small)
             Button(action: onDismiss) {
                 Image(systemName: "xmark").font(.caption.bold()).foregroundStyle(.secondary)
@@ -237,6 +239,7 @@ struct TidyUpView: View {
                 }
             }
         }
+        .themed()
         .navigationTitle("Tidy Up Song Info")
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .bottom) {
@@ -251,6 +254,7 @@ struct TidyUpView: View {
                         .padding(.vertical, 6)
                 }
                 .buttonStyle(.borderedProminent)
+                .foregroundStyle(Theme.onAccent)
                 .padding(.horizontal, 20)
                 .padding(.bottom, 8)
             }
