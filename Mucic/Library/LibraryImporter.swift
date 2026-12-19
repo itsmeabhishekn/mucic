@@ -75,7 +75,13 @@ final class LibraryImporter {
                 status = "Importing \(i + 1) of \(files.count)"
                 let size = ImportHelpers.fileSize(src)
                 let key = "\(src.lastPathComponent)|\(size)"
-                if mode != .adopt && existing.contains(key) { skipped += 1; continue }
+                if mode != .adopt && existing.contains(key) {
+                    skipped += 1
+                    // A dropped-in file that is already in the library would be
+                    // found again on every launch; the library has its copy.
+                    if mode == .move { try? FileManager.default.removeItem(at: src) }
+                    continue
+                }
 
                 let id = UUID()
                 let name = mode == .adopt ? src.lastPathComponent : "\(id.uuidString).\(src.pathExtension.lowercased())"

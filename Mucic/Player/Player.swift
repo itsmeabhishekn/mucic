@@ -70,6 +70,13 @@ final class Player {
         audio.onConfigurationChange = { [weak self] in self?.engineReset() }
         setUpRemoteCommands()
         observeSession()
+        NotificationCenter.default.addObserver(forName: .songInfoChanged, object: nil, queue: .main) { [weak self] note in
+            let id = note.object as? UUID
+            MainActor.assumeIsolated {
+                guard let self, let id, self.current?.id == id else { return }
+                self.refreshNowPlaying()
+            }
+        }
         rate = AppSettings.shared.speed
         audio.setRate(rate)
         applyEQ()
@@ -263,11 +270,13 @@ final class Player {
     /// Call when songs are deleted from the library.
     func forget(_ ids: Set<UUID>) {
         let cur = current
+        // Songs removed before the current one shift it towards the front.
+        let removedBefore = queue.prefix(index).filter { ids.contains($0.id) }.count
         queue.removeAll { ids.contains($0.id) }
         original.removeAll { ids.contains($0.id) }
         if let cur, ids.contains(cur.id) {
             audio.stop()
-            index = min(index, max(queue.count - 1, 0))
+            index = max(0, min(index - removedBefore, queue.count - 1))
             isPlaying = false
             currentTime = 0
             if current != nil { loadCurrent(autoplay: false) } else { changed() }
@@ -451,7 +460,7 @@ final class Player {
         if s.crossfadeSkipAlbums, !cur.album.isEmpty, cur.albumKey == next.albumKey,
            next.trackNumber == cur.trackNumber + 1 { return 0 }
         // Very short songs don't get a crossfade longer than a third of them.
-        return min(s.crossfade, max(cur.duration, next.duration) / 3)
+        return min(s.crossfade, min(cur.duration, next.duration) / 3)
     }
 
     private func startCrossfade(to ni: Int, duration: Double) {

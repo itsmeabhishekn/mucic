@@ -112,8 +112,14 @@ final class AudioEngine {
     func load(url: URL) throws {
         finishFade()
         for d in decks { stop(d) }
-        let f = try AVAudioFile(forReading: url)
+        // Forget the old song first, so a file that fails to open can't
+        // leave the previous song playable under the new song's title.
         let d = active
+        d.file = nil
+        d.startFrame = 0
+        d.timeBase = 0
+        d.cachedTime = 0
+        let f = try AVAudioFile(forReading: url)
         connect(d, format: f.processingFormat)
         d.file = f
         d.startFrame = 0

@@ -180,8 +180,8 @@ struct PlaylistDetailView: View {
                     .trackActions(track)
                 }
             }
-            .onMove { playlist.trackIDs.move(fromOffsets: $0, toOffset: $1) }
-            .onDelete { playlist.trackIDs.remove(atOffsets: $0) }
+            .onMove { pruneMissing(); playlist.trackIDs.move(fromOffsets: $0, toOffset: $1) }
+            .onDelete { pruneMissing(); playlist.trackIDs.remove(atOffsets: $0) }
         }
         .listStyle(.plain)
         .themed()
@@ -191,14 +191,21 @@ struct PlaylistDetailView: View {
             rows: tracks.enumerated().map { (id: $0.offset, track: $0.element) },
             selection: $selection,
             isSelecting: $isSelecting,
-            onRemove: { offsets in playlist.trackIDs.remove(atOffsets: IndexSet(offsets)) }
-        ))
-        .onAppear {
-            // Drop songs that were deleted from the library, so row positions match ids.
-            let ids = Set(allTracks.map(\.id))
-            if playlist.trackIDs.contains(where: { !ids.contains($0) }) {
-                playlist.trackIDs.removeAll { !ids.contains($0) }
+            onRemove: { offsets in
+                pruneMissing()
+                playlist.trackIDs.remove(atOffsets: IndexSet(offsets))
             }
+        ))
+        .onAppear { pruneMissing() }
+        .onChange(of: allTracks.count) { _, _ in pruneMissing() }
+    }
+
+    /// Drops songs that were deleted from the library, so row positions
+    /// match `trackIDs` before any edit uses them.
+    private func pruneMissing() {
+        let ids = Set(allTracks.map(\.id))
+        if playlist.trackIDs.contains(where: { !ids.contains($0) }) {
+            playlist.trackIDs.removeAll { !ids.contains($0) }
         }
     }
 }

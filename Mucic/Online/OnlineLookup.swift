@@ -96,12 +96,15 @@ final class OnlineLookup {
     func findAllMissingArtwork(in tracks: [Track]) {
         guard !isBatchRunning else { return }
         let missing = tracks.filter { $0.artwork == nil }
-        let albums = Dictionary(grouping: missing, by: \.albumKey)
+        // Songs of one real album share a cover. Songs with no album are
+        // looked up one by one, or they would all get the first one's cover.
+        let withAlbum = Dictionary(grouping: missing.filter { !$0.album.isEmpty }, by: \.albumKey)
+        let albums = Array(withAlbum.values) + missing.filter { $0.album.isEmpty }.map { [$0] }
         guard !albums.isEmpty else { batchStatus = "Every song already has artwork"; return }
         isBatchRunning = true
         Task {
             var found = 0
-            for (i, group) in albums.values.enumerated() {
+            for (i, group) in albums.enumerated() {
                 batchStatus = "Searching \(i + 1) of \(albums.count)…"
                 guard let first = group.first else { continue }
                 if let data = await Self.fetchArtwork(artist: first.artist, album: first.album, title: first.title) {
@@ -115,7 +118,7 @@ final class OnlineLookup {
                     for t in group { t.artworkLookedUp = true }
                 }
             }
-            batchStatus = "Found artwork for \(found) of \(albums.count) albums"
+            batchStatus = "Found artwork for \(found) of \(albums.count) albums and songs"
             isBatchRunning = false
         }
     }
@@ -232,6 +235,13 @@ enum LyricsQuery {
         "hd", "hq", "4k", "explicit", "clean", "mv", "m/v", "music video", "full song", "radio edit",
     ]
 
+    /// Words that start a version note, as in "Song - Live at Wembley".
+    static let versionWords = [
+        "live", "remaster", "remix", "acoustic", "radio edit", "edit", "version", "mono", "stereo", "demo",
+        "instrumental", "bonus", "single", "extended", "from ", "unplugged", "reprise", "mix", "original",
+        "deluxe", "bonus", "19", "20",
+    ]
+
     static func cleanTitle(_ raw: String) -> String {
         var t = raw
         // "01 - Song", "01. Song", "1 Song"
@@ -253,10 +263,17 @@ enum LyricsQuery {
         for sep in [" feat. ", " feat ", " ft. ", " ft ", " - official", " | "] {
             if let r = t.range(of: sep, options: .caseInsensitive) { t = String(t[..<r.lowerBound]) }
         }
-        // "Artist - Title" file names: keep the part after the dash.
+        // "Title - Remastered 2011" is a version: keep the title.
+        // "Artist - Title" is a file name: keep the part after the dash.
         if let r = t.range(of: " - "), t.components(separatedBy: " - ").count == 2 {
+            let before = t[..<r.lowerBound].trimmingCharacters(in: .whitespaces)
             let after = t[r.upperBound...].trimmingCharacters(in: .whitespaces)
-            if !after.isEmpty { t = after }
+            let isVersion = versionWords.contains { after.lowercased().hasPrefix($0) }
+            if isVersion, !before.isEmpty {
+                t = before
+            } else if !after.isEmpty {
+                t = after
+            }
         }
         t = t.replacingOccurrences(of: "_", with: " ")
         return t.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "-–—.")))

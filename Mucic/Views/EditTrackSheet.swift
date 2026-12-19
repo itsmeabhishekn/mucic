@@ -90,6 +90,10 @@ struct EditTrackSheet: View {
                     Button("Done") { dismiss() }
                 }
             }
+            .onDisappear {
+                // Title or artist edits show on the lock screen right away.
+                if !track.isDeleted { NotificationCenter.default.post(name: .songInfoChanged, object: track.id) }
+            }
             .onChange(of: photo) { _, item in
                 guard let item else { return }
                 Task {

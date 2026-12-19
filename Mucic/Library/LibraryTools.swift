@@ -40,7 +40,7 @@ enum Duplicates {
         for (_, same) in byTitle where same.count > 1 {
             var clusters: [[(Track, String)]] = []
             for item in same.sorted(by: { $0.0.duration < $1.0.duration }) {
-                if let i = clusters.firstIndex(where: { matches(item, $0[0]) }) {
+                if let i = clusters.firstIndex(where: { fits(item, $0) }) {
                     clusters[i].append(item)
                 } else {
                     clusters.append([item])
@@ -57,11 +57,15 @@ enum Duplicates {
         }
     }
 
-    private static func matches(_ a: (Track, String), _ b: (Track, String)) -> Bool {
-        let artistsOK = a.1.isEmpty || b.1.isEmpty || a.1 == b.1
-        let da = a.0.duration, db = b.0.duration
-        let lengthOK = da <= 0 || db <= 0 || abs(da - db) <= 3
-        return artistsOK && lengthOK
+    /// A song joins a group only if it matches every song already in it, so
+    /// a song with no artist can't pull "Intro" by X and "Intro" by Y together.
+    /// Songs of unknown length never count as copies.
+    private static func fits(_ item: (Track, String), _ cluster: [(Track, String)]) -> Bool {
+        cluster.allSatisfy { other in
+            let artistsOK = item.1.isEmpty || other.1.isEmpty || item.1 == other.1
+            let da = item.0.duration, db = other.0.duration
+            return artistsOK && da > 0 && db > 0 && abs(da - db) <= 3
+        }
     }
 
     /// Lower case, no accents, letters and digits only.
@@ -114,17 +118,19 @@ enum Duplicates {
 
         let playlists = (try? context.fetch(FetchDescriptor<Playlist>())) ?? []
         for p in playlists where p.trackIDs.contains(where: { gone.contains($0) }) {
-            var seenKeep = false
-            var out: [UUID] = []
-            for id in p.trackIDs {
-                let mapped = gone.contains(id) ? keep.id : id
-                if mapped == keep.id {
-                    if seenKeep { continue }
-                    seenKeep = true
+            if p.trackIDs.contains(keep.id) {
+                // The kept copy is already there (maybe on purpose more than
+                // once): just drop the extra copies.
+                p.trackIDs.removeAll { gone.contains($0) }
+            } else {
+                // Only extra copies are there: the first one becomes the kept
+                // song (repeats included), the other copies go.
+                let first = p.trackIDs.first { gone.contains($0) }
+                p.trackIDs = p.trackIDs.compactMap { id in
+                    guard gone.contains(id) else { return id }
+                    return id == first ? keep.id : nil
                 }
-                out.append(mapped)
             }
-            p.trackIDs = out
         }
 
         let events = (try? context.fetch(FetchDescriptor<PlayEvent>())) ?? []
@@ -211,7 +217,8 @@ enum TagCleaner {
         "instrumental", "bonus", "single", "extended", "from ", "feat", "ft.", "unplugged", "reprise", "mix",
     ]
     private static let placeholders: Set<String> = [
-        "unknown", "unknown artist", "unknown album", "<unknown>", "various", "artist", "album", "track", "untitled",
+        // Not "various": that is a real album artist for compilations.
+        "unknown", "unknown artist", "unknown album", "<unknown>", "artist", "album", "track", "untitled",
     ]
 
     /// Cleans one title, and splits "Artist - Title" when the artist is missing.

@@ -18,6 +18,12 @@ enum Theme {
     }
 }
 
+extension Notification.Name {
+    /// A song's artwork or info changed; `object` is its id. The player
+    /// updates the lock screen when it is the song that is playing.
+    static let songInfoChanged = Notification.Name("mucic.songInfoChanged")
+}
+
 extension View {
     /// Shows the chosen background behind a screen. Lists and forms paint
     /// their own opaque background, which would hide it, so that is turned off.
@@ -94,6 +100,7 @@ final class ArtworkCache {
         versions[id, default: 0] += 1
         missing.remove(id)
         ArtColor.shared.invalidate(id)
+        NotificationCenter.default.post(name: .songInfoChanged, object: id)
     }
 
     nonisolated static func decode(_ data: Data, maxPixel: CGFloat) -> UIImage? {
