@@ -1,3 +1,4 @@
+import AVKit
 import SwiftData
 import SwiftUI
 
@@ -6,6 +7,7 @@ import SwiftUI
 struct MiniPlayer: View {
     @Environment(Player.self) private var player
     @Binding var showNowPlaying: Bool
+    @State private var dragX: CGFloat = 0
 
     var body: some View {
         HStack(spacing: 12) {
@@ -18,8 +20,10 @@ struct MiniPlayer: View {
                     Text(t.artistDisplay).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
+            .offset(x: dragX)
             Spacer(minLength: 4)
             Button {
+                Haptics.tap()
                 player.togglePlay()
             } label: {
                 Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
@@ -28,6 +32,7 @@ struct MiniPlayer: View {
                     .frame(width: 40, height: 40)
             }
             Button {
+                Haptics.tap()
                 player.next()
             } label: {
                 Image(systemName: "forward.fill").frame(width: 36, height: 40)
@@ -40,6 +45,17 @@ struct MiniPlayer: View {
         .onTapGesture {
             if player.current != nil { showNowPlaying = true }
         }
+        .gesture(
+            DragGesture(minimumDistance: 15)
+                .onChanged { v in
+                    if abs(v.translation.width) > abs(v.translation.height) { dragX = v.translation.width * 0.4 }
+                }
+                .onEnded { v in
+                    if v.translation.width < -60 { Haptics.tap(); player.next() }
+                    if v.translation.width > 60 { Haptics.tap(); player.previous() }
+                    withAnimation(.spring(response: 0.3)) { dragX = 0 }
+                }
+        )
     }
 }
 
@@ -51,32 +67,34 @@ struct NowPlayingView: View {
     @State private var scrub: Double?
     @State private var showQueue = false
     @State private var showAddToPlaylist = false
+    @State private var showEdit = false
+    @State private var showEQ = false
+    @State private var showLyrics = false
+    @State private var ambient = false
     @State private var dragOffset: CGFloat = 0
+    @State private var artSwipe: CGFloat = 0
+
+    private var settings: AppSettings { AppSettings.shared }
 
     var body: some View {
+        let accent = Theme.accent(for: player.current)
         ZStack {
-            AmbientBackground(track: player.current)
-            GeometryReader { geo in
-                let artSize = max(120, min(geo.size.width - 48, geo.size.height * 0.45))
-                VStack(spacing: 0) {
-                    topBar
-                    Spacer(minLength: 16)
-                    ArtworkView(track: player.current, size: artSize, corner: 20)
-                        .shadow(color: .black.opacity(0.5), radius: 30, y: 18)
-                        .scaleEffect(player.isPlaying ? 1 : 0.86)
-                        .animation(.spring(response: 0.45, dampingFraction: 0.75), value: player.isPlaying)
-                        .frame(maxWidth: .infinity)
-                    Spacer(minLength: 16)
-                    titleRow
-                    scrubber.padding(.top, 22)
-                    controls.padding(.top, 18)
-                    Spacer(minLength: 16)
-                    bottomBar
-                }
-                .padding(.horizontal, 24)
-                .padding(.bottom, 8)
+            AmbientBackground(track: player.current, tint: accent)
+            if settings.visualizer == .blobs || ambient {
+                VisualizerView(style: ambient && settings.visualizer != .off ? .blobs : settings.visualizer,
+                               analyzer: player.analyzer, color: accent, active: player.isPlaying)
+                    .ignoresSafeArea()
+                    .opacity(ambient ? 0.9 : 0.55)
+            }
+            if ambient {
+                ambientLayout(accent)
+                    .transition(.opacity)
+            } else {
+                mainLayout(accent)
+                    .transition(.opacity)
             }
         }
+        .tint(accent)
         .offset(y: dragOffset)
         .simultaneousGesture(
             DragGesture(minimumDistance: 20)
@@ -84,22 +102,129 @@ struct NowPlayingView: View {
                     if v.translation.height > abs(v.translation.width) { dragOffset = max(0, v.translation.height) }
                 }
                 .onEnded { v in
-                    if v.translation.height > 140 {
+                    if v.translation.height > 140 && abs(v.translation.width) < v.translation.height {
                         dismiss()
                     } else {
                         withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { dragOffset = 0 }
                     }
                 }
         )
-        .sheet(isPresented: $showQueue) {
-            QueueView().environment(player)
-        }
+        .statusBarHidden(ambient)
+        .persistentSystemOverlays(ambient ? .hidden : .automatic)
+        .sheet(isPresented: $showQueue) { QueueView().environment(player) }
         .sheet(isPresented: $showAddToPlaylist) {
             if let t = player.current { AddToPlaylistSheet(tracks: [t]) }
         }
+        .sheet(isPresented: $showEdit) {
+            if let t = player.current { EditTrackSheet(track: t) }
+        }
+        .sheet(isPresented: $showEQ) {
+            NavigationStack { EqualizerView() }
+                .environment(player)
+                .presentationDetents([.large])
+        }
+        .onAppear { player.setVisualizer(settings.visualizer != .off) }
+        .onDisappear { player.setVisualizer(false) }
+        .onChange(of: settings.visualizer) { _, v in player.setVisualizer(v != .off) }
         .onChange(of: player.current == nil) { _, none in
             if none { dismiss() }
         }
+    }
+
+    // MARK: Layouts
+
+    private func mainLayout(_ accent: Color) -> some View {
+        GeometryReader { geo in
+            let artSize = max(120, min(geo.size.width - 48, geo.size.height * 0.42))
+            VStack(spacing: 0) {
+                topBar
+                Spacer(minLength: 12)
+                if showLyrics, let t = player.current {
+                    LyricsView(track: t, color: accent)
+                        .frame(height: artSize + 40)
+                } else {
+                    artwork(size: artSize)
+                    if settings.visualizer == .bars || settings.visualizer == .wave {
+                        VisualizerView(style: settings.visualizer, analyzer: player.analyzer,
+                                       color: accent, active: player.isPlaying)
+                            .frame(height: 40)
+                            .padding(.top, 14)
+                    }
+                }
+                Spacer(minLength: 12)
+                titleRow(accent)
+                scrubber.padding(.top, 18)
+                controls(accent).padding(.top, 14)
+                Spacer(minLength: 12)
+                bottomBar(accent)
+            }
+            .padding(.horizontal, 24)
+            .padding(.bottom, 8)
+        }
+    }
+
+    /// Full-screen, distraction-free: big art, title, soft motion. Tap to leave.
+    private func ambientLayout(_ accent: Color) -> some View {
+        GeometryReader { geo in
+            VStack(spacing: 22) {
+                Spacer()
+                ArtworkView(track: player.current, size: min(geo.size.width - 64, geo.size.height * 0.5), corner: 24)
+                    .shadow(color: accent.opacity(0.45), radius: 50)
+                    .scaleEffect(player.isPlaying ? 1 : 0.92)
+                    .animation(.spring(response: 0.6, dampingFraction: 0.8), value: player.isPlaying)
+                VStack(spacing: 6) {
+                    Text(player.current?.title ?? "").font(.title.bold()).lineLimit(2)
+                    Text(player.current?.artistDisplay ?? "").font(.title3).foregroundStyle(.white.opacity(0.6))
+                }
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 32)
+                ProgressView(value: min(player.currentTime, max(player.duration, 1)), total: max(player.duration, 1))
+                    .progressViewStyle(.linear)
+                    .tint(accent.opacity(0.8))
+                    .frame(width: 160)
+                Spacer()
+                Text("Tap to exit · double-tap to play/pause")
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.35))
+                    .padding(.bottom, 12)
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2) {
+            Haptics.tap()
+            player.togglePlay()
+        }
+        .onTapGesture {
+            withAnimation(.easeInOut(duration: 0.5)) { ambient = false }
+        }
+    }
+
+    private func artwork(size: CGFloat) -> some View {
+        ArtworkView(track: player.current, size: size, corner: 20)
+            .shadow(color: .black.opacity(0.5), radius: 30, y: 18)
+            .scaleEffect(player.isPlaying ? 1 : 0.86)
+            .offset(x: artSwipe)
+            .animation(.spring(response: 0.45, dampingFraction: 0.75), value: player.isPlaying)
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                withAnimation(.easeInOut(duration: 0.5)) { ambient = true }
+            }
+            .gesture(
+                DragGesture(minimumDistance: 20)
+                    .onChanged { v in
+                        if abs(v.translation.width) > abs(v.translation.height) { artSwipe = v.translation.width * 0.5 }
+                    }
+                    .onEnded { v in
+                        let w = v.translation.width
+                        if abs(w) > abs(v.translation.height) {
+                            if w < -70 { Haptics.tap(); player.next() }
+                            if w > 70 { Haptics.tap(); player.previous() }
+                        }
+                        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { artSwipe = 0 }
+                    }
+            )
     }
 
     private var topBar: some View {
@@ -111,7 +236,12 @@ struct NowPlayingView: View {
             Capsule().fill(.white.opacity(0.35)).frame(width: 40, height: 5)
             Spacer()
             Menu {
+                Button("Ambient Mode", systemImage: "sparkles") {
+                    withAnimation(.easeInOut(duration: 0.5)) { ambient = true }
+                }
+                Button("Equalizer", systemImage: "slider.vertical.3") { showEQ = true }
                 Button("Add to Playlist…", systemImage: "music.note.list") { showAddToPlaylist = true }
+                Button("Edit Info", systemImage: "pencil") { showEdit = true }
                 Button("Show Queue", systemImage: "list.bullet") { showQueue = true }
             } label: {
                 Image(systemName: "ellipsis").font(.title3.weight(.semibold)).frame(width: 44, height: 44)
@@ -121,7 +251,7 @@ struct NowPlayingView: View {
         .foregroundStyle(.white.opacity(0.85))
     }
 
-    private var titleRow: some View {
+    private func titleRow(_ accent: Color) -> some View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(player.current?.title ?? "")
@@ -135,11 +265,12 @@ struct NowPlayingView: View {
             Spacer()
             if let t = player.current {
                 Button {
+                    Haptics.select()
                     t.isFavorite.toggle()
                 } label: {
                     Image(systemName: t.isFavorite ? "heart.fill" : "heart")
                         .font(.title2)
-                        .foregroundStyle(t.isFavorite ? Theme.accent : .white.opacity(0.8))
+                        .foregroundStyle(t.isFavorite ? accent : .white.opacity(0.8))
                         .contentTransition(.symbolEffect(.replace))
                         .frame(width: 44, height: 44)
                 }
@@ -171,20 +302,20 @@ struct NowPlayingView: View {
         }
     }
 
-    private var controls: some View {
+    private func controls(_ accent: Color) -> some View {
         HStack {
-            Button { player.toggleShuffle() } label: {
+            Button { Haptics.select(); player.toggleShuffle() } label: {
                 Image(systemName: "shuffle")
                     .font(.title3)
-                    .foregroundStyle(player.shuffle ? Theme.accent : .white.opacity(0.6))
+                    .foregroundStyle(player.shuffle ? accent : .white.opacity(0.6))
                     .frame(width: 44, height: 44)
             }
             Spacer()
-            Button { player.previous() } label: {
+            Button { Haptics.tap(); player.previous() } label: {
                 Image(systemName: "backward.fill").font(.title).frame(width: 56, height: 56)
             }
             Spacer()
-            Button { player.togglePlay() } label: {
+            Button { Haptics.tap(); player.togglePlay() } label: {
                 Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 32, weight: .semibold))
                     .contentTransition(.symbolEffect(.replace))
@@ -193,14 +324,14 @@ struct NowPlayingView: View {
                     .background(Circle().fill(.white))
             }
             Spacer()
-            Button { player.next() } label: {
+            Button { Haptics.tap(); player.next() } label: {
                 Image(systemName: "forward.fill").font(.title).frame(width: 56, height: 56)
             }
             Spacer()
-            Button { player.cycleRepeat() } label: {
+            Button { Haptics.select(); player.cycleRepeat() } label: {
                 Image(systemName: player.repeatMode.icon)
                     .font(.title3)
-                    .foregroundStyle(player.repeatMode == .off ? .white.opacity(0.6) : Theme.accent)
+                    .foregroundStyle(player.repeatMode == .off ? .white.opacity(0.6) : accent)
                     .frame(width: 44, height: 44)
             }
         }
@@ -208,27 +339,116 @@ struct NowPlayingView: View {
         .foregroundStyle(.white)
     }
 
-    private var bottomBar: some View {
-        HStack {
+    private func bottomBar(_ accent: Color) -> some View {
+        HStack(spacing: 0) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.3)) { showLyrics.toggle() }
+            } label: {
+                Image(systemName: showLyrics ? "quote.bubble.fill" : "quote.bubble")
+                    .foregroundStyle(showLyrics ? accent : .white.opacity(0.7))
+                    .frame(width: 44, height: 44)
+            }
+            Spacer()
+            SleepTimerMenu(accent: accent)
+            Spacer()
+            SpeedMenu(accent: accent)
+            Spacer()
+            AirPlayButton()
+                .frame(width: 44, height: 44)
             Spacer()
             Button { showQueue = true } label: {
-                Image(systemName: "list.bullet").font(.title3).frame(width: 44, height: 44)
+                Image(systemName: "list.bullet").frame(width: 44, height: 44)
             }
-            .buttonStyle(.plain)
             .foregroundStyle(.white.opacity(0.7))
         }
+        .font(.title3)
+        .buttonStyle(.plain)
     }
+}
+
+struct SleepTimerMenu: View {
+    let accent: Color
+    @Environment(Player.self) private var player
+
+    var body: some View {
+        Menu {
+            if player.sleepActive {
+                Button("Turn Off Timer", systemImage: "xmark", role: .destructive) { player.cancelSleep() }
+            }
+            Button("End of This Song", systemImage: "music.note") { player.setSleepAtTrackEnd() }
+            ForEach([5, 10, 15, 30, 45, 60, 90], id: \.self) { m in
+                Button("\(m) minutes") { player.setSleep(minutes: m) }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: player.sleepActive ? "moon.zzz.fill" : "moon.zzz")
+                if let end = player.sleepEnd {
+                    TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                        Text(max(0, end.timeIntervalSince(ctx.date)).mmss)
+                            .font(.caption.monospacedDigit())
+                    }
+                } else if player.sleepAtTrackEnd {
+                    Text("end").font(.caption)
+                }
+            }
+            .foregroundStyle(player.sleepActive ? accent : .white.opacity(0.7))
+            .frame(minWidth: 44, minHeight: 44)
+        }
+    }
+}
+
+struct SpeedMenu: View {
+    let accent: Color
+    @Environment(Player.self) private var player
+    private let speeds: [Float] = [0.5, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2]
+
+    var body: some View {
+        Menu {
+            ForEach(speeds, id: \.self) { s in
+                Button {
+                    player.setRate(s)
+                } label: {
+                    if s == player.rate { Label(label(s), systemImage: "checkmark") } else { Text(label(s)) }
+                }
+            }
+        } label: {
+            Text(label(player.rate))
+                .font(.subheadline.weight(.semibold).monospacedDigit())
+                .foregroundStyle(player.rate == 1 ? .white.opacity(0.7) : accent)
+                .frame(minWidth: 44, minHeight: 44)
+        }
+    }
+
+    private func label(_ s: Float) -> String {
+        s == Float(Int(s)) ? "\(Int(s))×" : String(format: "%g×", s)
+    }
+}
+
+/// The system AirPlay / Bluetooth speaker picker.
+struct AirPlayButton: UIViewRepresentable {
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let v = AVRoutePickerView()
+        v.tintColor = UIColor.white.withAlphaComponent(0.7)
+        v.prioritizesVideoDevices = false
+        return v
+    }
+
+    func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
 }
 
 /// Blurred, slowly drifting album art behind Now Playing.
 struct AmbientBackground: View {
     let track: Track?
+    var tint: Color
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var drift = false
 
     var body: some View {
         ZStack {
             Theme.background
+            if AppSettings.shared.artColors {
+                tint.opacity(0.18)
+            }
             Color.clear
                 .overlay {
                     if let track, let img = ArtworkCache.shared.image(for: track, size: 120) {

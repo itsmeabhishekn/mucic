@@ -4,7 +4,8 @@ import Observation
 import SwiftData
 import UIKit
 
-/// Copies picked songs (or whole folders) into the app and reads their tags.
+/// Brings songs into the library: from the file picker, "Open in mucic",
+/// and files dropped into mucic's folder (Files app or iTunes File Sharing).
 @MainActor
 @Observable
 final class LibraryImporter {
@@ -12,42 +13,90 @@ final class LibraryImporter {
     var status = ""
     var lastResult: String?
 
+    private enum Mode { case copy, move, adopt }
+
+    /// Songs or folders picked in the Files app, or opened from another app.
     func importItems(_ urls: [URL], into context: ModelContext) {
-        guard !isImporting, !urls.isEmpty else { return }
+        guard !urls.isEmpty else { return }
+        run(context: context, quietIfNothing: false) {
+            let scoped = urls.filter { $0.startAccessingSecurityScopedResource() }
+            let files = ImportHelpers.collectAudioFiles(urls).map { ($0, Mode.copy) }
+            return (files, { scoped.forEach { $0.stopAccessingSecurityScopedResource() } })
+        }
+    }
+
+    /// Picks up audio files dropped into mucic's Documents folder, and any
+    /// file in the Music folder the library doesn't know about.
+    func scanForNewFiles(context: ModelContext) {
+        run(context: context, quietIfNothing: true) {
+            let fm = FileManager.default
+            let docs = URL.documentsDirectory
+            var files: [(URL, Mode)] = []
+
+            // Dropped into the top level of "On My iPhone › mucic" (or any folder there).
+            if let items = try? fm.contentsOfDirectory(at: docs, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) {
+                let outside = items.filter { $0.lastPathComponent != LibraryStore.musicFolder.lastPathComponent }
+                files += ImportHelpers.collectAudioFiles(outside).map { ($0, Mode.move) }
+            }
+
+            // Orphans inside Music (e.g. after a database reset).
+            let known = Set(((try? context.fetch(FetchDescriptor<Track>())) ?? []).map(\.fileName))
+            if let items = try? fm.contentsOfDirectory(at: LibraryStore.musicFolder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
+                files += items
+                    .filter { ImportHelpers.audioExtensions.contains($0.pathExtension.lowercased()) && !known.contains($0.lastPathComponent) }
+                    .map { ($0, Mode.adopt) }
+            }
+            return (files, {})
+        }
+    }
+
+    private func run(context: ModelContext, quietIfNothing: Bool,
+                     collect: @escaping () -> ([(URL, Mode)], () -> Void)) {
+        guard !isImporting else { return }
         isImporting = true
         lastResult = nil
-        status = "Preparing…"
+        status = "Looking for songs…"
 
         Task {
-            let scoped = urls.filter { $0.startAccessingSecurityScopedResource() }
-            defer { scoped.forEach { $0.stopAccessingSecurityScopedResource() } }
+            let (files, cleanup) = collect()
+            defer { cleanup() }
 
-            let files = ImportHelpers.collectAudioFiles(urls)
+            if files.isEmpty && quietIfNothing {
+                isImporting = false
+                return
+            }
+
             let existingTracks = (try? context.fetch(FetchDescriptor<Track>())) ?? []
             var existing = Set(existingTracks.map { "\($0.originalName)|\($0.fileSize)" })
             var added = 0, skipped = 0, failed = 0
 
-            for (i, src) in files.enumerated() {
+            for (i, item) in files.enumerated() {
+                let (src, mode) = item
                 status = "Importing \(i + 1) of \(files.count)"
                 let size = ImportHelpers.fileSize(src)
                 let key = "\(src.lastPathComponent)|\(size)"
-                if existing.contains(key) { skipped += 1; continue }
+                if mode != .adopt && existing.contains(key) { skipped += 1; continue }
 
                 let id = UUID()
-                let name = "\(id.uuidString).\(src.pathExtension.lowercased())"
+                let name = mode == .adopt ? src.lastPathComponent : "\(id.uuidString).\(src.pathExtension.lowercased())"
                 let dest = LibraryStore.musicFolder.appending(path: name)
                 do {
-                    try await ImportHelpers.copy(src, to: dest)
-                    let meta = await ImportHelpers.readMetadata(
+                    switch mode {
+                    case .copy: try await ImportHelpers.transfer(src, to: dest, move: false)
+                    case .move: try await ImportHelpers.transfer(src, to: dest, move: true)
+                    case .adopt: break
+                    }
+                    var meta = await ImportHelpers.readMetadata(
                         url: dest,
                         fallbackTitle: src.deletingPathExtension().lastPathComponent
                     )
+                    if let lrc = ImportHelpers.sidecarLyrics(for: src) { meta.lyrics = lrc }
                     context.insert(Track(id: id, fileName: name, originalName: src.lastPathComponent, fileSize: size, meta: meta))
                     existing.insert(key)
                     added += 1
                     if added % 25 == 0 { try? context.save() }
                 } catch {
-                    try? FileManager.default.removeItem(at: dest)
+                    if mode != .adopt { try? FileManager.default.removeItem(at: dest) }
                     failed += 1
                 }
             }
@@ -59,10 +108,25 @@ final class LibraryImporter {
             if files.isEmpty { parts = ["No audio files found"] }
             lastResult = parts.joined(separator: " · ")
             isImporting = false
+            if added > 0 { Haptics.success() }
 
             try? await Task.sleep(for: .seconds(4))
             if !isImporting { lastResult = nil }
         }
+    }
+}
+
+@MainActor
+enum LibraryActions {
+    /// Removes songs from the library and deletes their files.
+    static func delete(_ tracks: [Track], context: ModelContext, player: Player) {
+        let ids = Set(tracks.map(\.id))
+        player.forget(ids)
+        for t in tracks {
+            try? FileManager.default.removeItem(at: t.fileURL)
+            context.delete(t)
+        }
+        try? context.save()
     }
 }
 
@@ -82,7 +146,7 @@ enum ImportHelpers {
                 while let file = en.nextObject() as? URL {
                     if audioExtensions.contains(file.pathExtension.lowercased()) { out.append(file) }
                 }
-            } else {
+            } else if audioExtensions.contains(url.pathExtension.lowercased()) || url.pathExtension.isEmpty {
                 out.append(url)
             }
         }
@@ -93,10 +157,22 @@ enum ImportHelpers {
         Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
     }
 
-    static func copy(_ src: URL, to dest: URL) async throws {
+    static func transfer(_ src: URL, to dest: URL, move: Bool) async throws {
         try await Task.detached(priority: .userInitiated) {
-            try FileManager.default.copyItem(at: src, to: dest)
+            if move {
+                try FileManager.default.moveItem(at: src, to: dest)
+            } else {
+                try FileManager.default.copyItem(at: src, to: dest)
+            }
         }.value
+    }
+
+    /// A "Song.lrc" next to "Song.mp3".
+    static func sidecarLyrics(for audio: URL) -> String? {
+        let lrc = audio.deletingPathExtension().appendingPathExtension("lrc")
+        guard let text = try? String(contentsOf: lrc, encoding: .utf8) else { return nil }
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? nil : t
     }
 
     static func readMetadata(url: URL, fallbackTitle: String) async -> TrackMetadata {
@@ -129,6 +205,8 @@ enum ImportHelpers {
                 if let n = await number(item), n > 0 { m.discNumber = n }
             case .id3MetadataYear, .id3MetadataRecordingTime, .iTunesMetadataReleaseDate, .commonIdentifierCreationDate:
                 if let s = await string(item), let y = Int(s.prefix(4)), y > 0 { m.year = y }
+            case .id3MetadataUnsynchronizedLyric, .iTunesMetadataLyrics:
+                if m.lyrics == nil, let s = await string(item) { m.lyrics = s }
             case .commonIdentifierArtwork, .id3MetadataAttachedPicture, .iTunesMetadataCoverArt:
                 if m.artwork == nil, let data = try? await item.load(.dataValue) {
                     m.artwork = downscale(data)

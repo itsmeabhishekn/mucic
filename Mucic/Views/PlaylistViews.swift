@@ -5,6 +5,7 @@ struct PlaylistsView: View {
     @Environment(\.modelContext) private var context
     @Query(sort: \Playlist.createdAt) private var playlists: [Playlist]
     @Query(filter: #Predicate<Track> { $0.isFavorite == true }) private var favorites: [Track]
+    @Query private var allTracks: [Track]
     @State private var showNew = false
     @State private var newName = ""
 
@@ -16,6 +17,16 @@ struct PlaylistsView: View {
                         FavoritesView()
                     } label: {
                         PlaylistLabel(name: "Favorites", count: favorites.count, icon: "heart.fill")
+                    }
+                }
+                Section("Smart playlists") {
+                    ForEach(SmartPlaylist.allCases) { smart in
+                        let list = smart.tracks(from: allTracks)
+                        NavigationLink {
+                            TrackListScreen(title: smart.title, tracks: list)
+                        } label: {
+                            PlaylistLabel(name: smart.title, count: list.count, icon: smart.icon)
+                        }
                     }
                 }
                 Section("Your playlists") {
@@ -54,6 +65,44 @@ struct PlaylistsView: View {
                 }
                 Button("Cancel", role: .cancel) {}
             }
+        }
+    }
+}
+
+enum SmartPlaylist: String, CaseIterable, Identifiable {
+    case recentlyAdded, mostPlayed, recentlyPlayed, neverPlayed
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .recentlyAdded: "Recently Added"
+        case .mostPlayed: "Most Played"
+        case .recentlyPlayed: "Recently Played"
+        case .neverPlayed: "Never Played"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .recentlyAdded: "clock.badge.plus"
+        case .mostPlayed: "flame"
+        case .recentlyPlayed: "clock.arrow.circlepath"
+        case .neverPlayed: "sparkles"
+        }
+    }
+
+    func tracks(from all: [Track]) -> [Track] {
+        switch self {
+        case .recentlyAdded:
+            let cutoff = Calendar.current.date(byAdding: .day, value: -30, to: Date()) ?? Date()
+            return Array(all.filter { $0.dateAdded >= cutoff }.sorted { $0.dateAdded > $1.dateAdded }.prefix(100))
+        case .mostPlayed:
+            return Array(all.filter { $0.playCount > 0 }.sorted { $0.playCount > $1.playCount }.prefix(50))
+        case .recentlyPlayed:
+            return Array(all.filter { $0.lastPlayed != nil }
+                .sorted { ($0.lastPlayed ?? .distantPast) > ($1.lastPlayed ?? .distantPast) }.prefix(50))
+        case .neverPlayed:
+            return all.filter { $0.playCount == 0 }.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
         }
     }
 }

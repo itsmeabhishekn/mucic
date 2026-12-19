@@ -47,6 +47,7 @@ struct TrackListRows: View {
     var body: some View {
         ForEach(Array(tracks.enumerated()), id: \.offset) { i, track in
             Button {
+                Haptics.tap()
                 player.play(tracks, startAt: i)
             } label: {
                 TrackRow(track: track, number: numbered ? (track.trackNumber > 0 ? track.trackNumber : i + 1) : nil)
@@ -103,7 +104,10 @@ struct TrackListScreen: View {
 struct TrackActions: ViewModifier {
     let track: Track
     @Environment(Player.self) private var player
+    @Environment(\.modelContext) private var context
     @State private var showAddToPlaylist = false
+    @State private var showEdit = false
+    @State private var confirmDelete = false
 
     func body(content: Content) -> some View {
         content
@@ -114,8 +118,12 @@ struct TrackActions: ViewModifier {
                 Divider()
                 Button(track.isFavorite ? "Remove from Favorites" : "Add to Favorites",
                        systemImage: track.isFavorite ? "heart.slash" : "heart") {
+                    Haptics.select()
                     track.isFavorite.toggle()
                 }
+                Button("Edit Info", systemImage: "pencil") { showEdit = true }
+                Divider()
+                Button("Delete from Library", systemImage: "trash", role: .destructive) { confirmDelete = true }
             }
             .swipeActions(edge: .leading, allowsFullSwipe: true) {
                 Button { player.playNext(track) } label: {
@@ -129,6 +137,16 @@ struct TrackActions: ViewModifier {
             }
             .sheet(isPresented: $showAddToPlaylist) {
                 AddToPlaylistSheet(tracks: [track])
+            }
+            .sheet(isPresented: $showEdit) {
+                EditTrackSheet(track: track)
+            }
+            .confirmationDialog("Delete “\(track.title)”?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                Button("Delete Song", role: .destructive) {
+                    LibraryActions.delete([track], context: context, player: player)
+                }
+            } message: {
+                Text("The file is removed from your iPhone. This can't be undone.")
             }
     }
 }

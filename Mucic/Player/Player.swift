@@ -29,6 +29,10 @@ final class Player {
     var currentTime: Double = 0
     private(set) var shuffle = false
     private(set) var repeatMode: RepeatMode = .off
+    private(set) var rate: Float = 1
+    /// Sleep timer: pause at this time, or when the current song ends.
+    private(set) var sleepEnd: Date?
+    private(set) var sleepAtTrackEnd = false
 
     /// Queue order before shuffling, so shuffle can be turned off again.
     @ObservationIgnored private var original: [Track] = []
@@ -38,10 +42,16 @@ final class Player {
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     @ObservationIgnored private var restored = false
     @ObservationIgnored private var pausedByInterruption = false
+    @ObservationIgnored private var context: ModelContext?
+    @ObservationIgnored private var lastTick: Date?
+    @ObservationIgnored private var listenedThisTrack: Double = 0
+    @ObservationIgnored private var countedThisTrack = false
 
     var current: Track? { queue.indices.contains(index) ? queue[index] : nil }
     var upNext: [Track] { index + 1 < queue.count ? Array(queue[(index + 1)...]) : [] }
     var duration: Double { current?.duration ?? 0 }
+    var analyzer: SpectrumAnalyzer { audio.analyzer }
+    var sleepActive: Bool { sleepEnd != nil || sleepAtTrackEnd }
 
     init() {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, policy: .longFormAudio)
@@ -49,6 +59,44 @@ final class Player {
         audio.onConfigurationChange = { [weak self] in self?.engineReset() }
         setUpRemoteCommands()
         observeSession()
+        rate = AppSettings.shared.speed
+        audio.setRate(rate)
+        applyEQ()
+    }
+
+    // MARK: Sound
+
+    func setRate(_ value: Float) {
+        rate = min(max(value, 0.5), 2)
+        audio.setRate(rate)
+        AppSettings.shared.speed = rate
+        changed()
+    }
+
+    func applyEQ() {
+        let s = AppSettings.shared
+        audio.setEQ(enabled: s.eqEnabled, gains: s.eqGains)
+    }
+
+    func setVisualizer(_ on: Bool) {
+        audio.setAnalyzing(on)
+    }
+
+    // MARK: Sleep timer
+
+    func setSleep(minutes: Int) {
+        sleepAtTrackEnd = false
+        sleepEnd = Date().addingTimeInterval(Double(minutes) * 60)
+    }
+
+    func setSleepAtTrackEnd() {
+        sleepEnd = nil
+        sleepAtTrackEnd = true
+    }
+
+    func cancelSleep() {
+        sleepEnd = nil
+        sleepAtTrackEnd = false
     }
 
     // MARK: Starting playback
@@ -80,6 +128,7 @@ final class Player {
         currentTime = audio.currentTime
         audio.pause()
         isPlaying = false
+        lastTick = nil
         changed()
     }
 
@@ -205,9 +254,13 @@ final class Player {
     }
 
     private func trackFinished() {
-        if let t = current {
-            t.playCount += 1
-            t.lastPlayed = Date()
+        countListenIfNeeded(force: true)
+        if sleepAtTrackEnd {
+            sleepAtTrackEnd = false
+            isPlaying = false
+            if index + 1 < queue.count { index += 1 }
+            loadCurrent(autoplay: false)
+            return
         }
         if repeatMode == .one {
             loadCurrent(autoplay: true)
@@ -224,6 +277,9 @@ final class Player {
             return
         }
         currentTime = time
+        listenedThisTrack = 0
+        countedThisTrack = false
+        OnlineLookup.shared.enrich(track)
         do {
             try audio.load(url: track.fileURL)
         } catch {
@@ -268,9 +324,32 @@ final class Player {
     }
 
     private func tick() {
-        guard isPlaying else { return }
+        guard isPlaying else { lastTick = nil; return }
         currentTime = audio.currentTime
-        if Date().timeIntervalSince(lastSave) > 5 { saveState() }
+        let now = Date()
+        if let last = lastTick {
+            let dt = min(now.timeIntervalSince(last), 1)
+            listenedThisTrack += dt
+            current?.listenedSeconds += dt
+        }
+        lastTick = now
+        countListenIfNeeded(force: false)
+        if let end = sleepEnd, now >= end {
+            sleepEnd = nil
+            pause()
+            return
+        }
+        if now.timeIntervalSince(lastSave) > 5 { saveState() }
+    }
+
+    /// A song counts as played after 30 seconds or half its length.
+    private func countListenIfNeeded(force: Bool) {
+        guard !countedThisTrack, let t = current else { return }
+        guard force || listenedThisTrack >= min(30, max(t.duration * 0.5, 5)) else { return }
+        countedThisTrack = true
+        t.playCount += 1
+        t.lastPlayed = Date()
+        context?.insert(PlayEvent(track: t))
     }
 
     // MARK: Lock screen
@@ -288,7 +367,8 @@ final class Player {
             MPMediaItemPropertyAlbumTitle: t.albumDisplay,
             MPMediaItemPropertyPlaybackDuration: t.duration,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: currentTime,
-            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? Double(rate) : 0.0,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: Double(rate),
             MPNowPlayingInfoPropertyPlaybackQueueIndex: index,
             MPNowPlayingInfoPropertyPlaybackQueueCount: queue.count,
         ]
@@ -393,6 +473,7 @@ final class Player {
     func restore(context: ModelContext) {
         guard !restored else { return }
         restored = true
+        self.context = context
         guard let data = UserDefaults.standard.data(forKey: Self.stateKey),
               let s = try? JSONDecoder().decode(SavedState.self, from: data) else { return }
         let all = (try? context.fetch(FetchDescriptor<Track>())) ?? []

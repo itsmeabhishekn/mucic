@@ -25,7 +25,8 @@ With a free Apple ID the app stops opening after 7 days. Run Sideloadly again wi
 ## Roadmap
 
 - [x] **Round 1: a working player:** import, library (songs, albums, artists, genres), search, background playback, lock screen and AirPods controls, shuffle, repeat, resume, Now Playing, mini player, playlists, queue, favorites
-- [ ] **Round 2: sound:** equalizer, gapless, crossfade, speed, volume normalization, sleep timer, visualizer (bars / waveform / blobs)
+- [x] **Round 2: the big batch:** equalizer + presets, speed, sleep timer, visualizer (blobs / bars / waveform), themes and accent colours, album-art colours, ambient mode, gestures, haptics, lyrics (embedded, .lrc, online), edit info, delete, sorting, Open in mucic, PC drop folder, smart playlists, stats, AirPlay picker
+- [ ] **Round 3:** gapless, crossfade, volume normalization, Wi-Fi transfer
 - [ ] **Round 3: library power:** sorting, Open in, edit song info, delete, Wi-Fi transfer, smart playlists, history and stats
 - [ ] **Round 4: look and feel:** album-art colours, ambient mode, themes, gestures, haptics, lyrics, online artwork and lyrics
 - [ ] **Round 5: experiments:** Home Screen widget, Live Activity / Dynamic Island

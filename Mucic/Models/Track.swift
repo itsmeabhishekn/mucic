@@ -25,6 +25,11 @@ final class Track {
     var playCount: Int
     var lastPlayed: Date?
     var isFavorite: Bool
+    // Added in round 2. Default values let SwiftData upgrade existing libraries.
+    var lyrics: String? = nil
+    var lyricsLookedUp: Bool = false
+    var artworkLookedUp: Bool = false
+    var listenedSeconds: Double = 0
 
     init(id: UUID, fileName: String, originalName: String, fileSize: Int64, meta: TrackMetadata) {
         self.id = id
@@ -45,6 +50,7 @@ final class Track {
         self.playCount = 0
         self.lastPlayed = nil
         self.isFavorite = false
+        self.lyrics = meta.lyrics
     }
 
     var fileURL: URL { LibraryStore.musicFolder.appending(path: fileName) }
@@ -69,6 +75,23 @@ struct TrackMetadata: Sendable {
     var year = 0
     var duration: Double = 0
     var artwork: Data?
+    var lyrics: String?
+}
+
+/// One listen (counted after 30 seconds, or half the song).
+@Model
+final class PlayEvent {
+    var date: Date
+    var trackID: UUID
+    var title: String
+    var artist: String
+
+    init(track: Track) {
+        date = Date()
+        trackID = track.id
+        title = track.title
+        artist = track.artistDisplay
+    }
 }
 
 enum LibraryStore {

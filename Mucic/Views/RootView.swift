@@ -16,6 +16,9 @@ struct RootView: View {
             Tab("Playlists", systemImage: "music.note.list") {
                 PlaylistsView()
             }
+            Tab("Stats", systemImage: "chart.bar") {
+                StatsView()
+            }
             Tab("Search", systemImage: "magnifyingglass", role: .search) {
                 SearchView()
             }
@@ -28,9 +31,21 @@ struct RootView: View {
                 .environment(player)
                 .environment(importer)
         }
-        .task { player.restore(context: context) }
-        .onChange(of: scenePhase) { _, phase in
-            if phase != .active { player.saveState() }
+        .task {
+            player.restore(context: context)
+            importer.scanForNewFiles(context: context)
         }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                importer.scanForNewFiles(context: context)
+            } else {
+                player.saveState()
+            }
+        }
+        .onOpenURL { url in
+            importer.importItems([url], into: context)
+        }
+        .tint(Theme.accent)
+        .background(Theme.background.ignoresSafeArea())
     }
 }

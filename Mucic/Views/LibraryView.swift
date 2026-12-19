@@ -14,6 +14,8 @@ struct LibraryView: View {
     @AppStorage("library.section") private var section: LibrarySection = .songs
     @State private var showPicker = false
     @State private var pickerTypes: [UTType] = [.audio]
+    @State private var showSettings = false
+    @Bindable private var settings = AppSettings.shared
 
     var body: some View {
         NavigationStack {
@@ -34,8 +36,15 @@ struct LibraryView: View {
             }
             .navigationTitle("mucic")
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { showSettings = true } label: { Image(systemName: "gearshape") }
+                }
+                if !tracks.isEmpty && (section == .songs || section == .albums) {
+                    ToolbarItem(placement: .topBarTrailing) { sortMenu }
+                }
                 ToolbarItem(placement: .topBarTrailing) { importMenu }
             }
+            .sheet(isPresented: $showSettings) { SettingsView() }
             .fileImporter(isPresented: $showPicker, allowedContentTypes: pickerTypes,
                           allowsMultipleSelection: true) { result in
                 if case .success(let urls) = result {
@@ -54,9 +63,10 @@ struct LibraryView: View {
     @ViewBuilder private var sectionContent: some View {
         switch section {
         case .songs:
+            let sorted = settings.songSort.sort(tracks)
             List {
-                PlayShuffleButtons(tracks: tracks)
-                TrackListRows(tracks: tracks)
+                PlayShuffleButtons(tracks: sorted)
+                TrackListRows(tracks: sorted)
                 Text("\(tracks.count) songs")
                     .font(.footnote).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity)
@@ -64,7 +74,7 @@ struct LibraryView: View {
             }
             .listStyle(.plain)
         case .albums:
-            AlbumsGrid(albums: Grouping.albums(tracks))
+            AlbumsGrid(albums: settings.albumSort.sort(Grouping.albums(tracks)))
         case .artists:
             List(Grouping.artists(tracks)) { artist in
                 NavigationLink {
@@ -83,6 +93,22 @@ struct LibraryView: View {
                 }
             }
             .listStyle(.plain)
+        }
+    }
+
+    private var sortMenu: some View {
+        Menu {
+            if section == .songs {
+                Picker("Sort songs by", selection: $settings.songSort) {
+                    ForEach(SongSort.allCases) { Text($0.label).tag($0) }
+                }
+            } else {
+                Picker("Sort albums by", selection: $settings.albumSort) {
+                    ForEach(AlbumSort.allCases) { Text($0.label).tag($0) }
+                }
+            }
+        } label: {
+            Image(systemName: "arrow.up.arrow.down")
         }
     }
 
