@@ -20,16 +20,16 @@ With a free Apple ID the app stops opening after 7 days. Run Sideloadly again wi
 
 - **Add music:** tap **+** in Library → *Import Songs* or *Import a Folder*. Files are copied into mucic (you can see them in *Files → On My iPhone* later).
 - **Long-press a song** for Play Next, Add to Queue, Add to Playlist and Favorite. **Swipe right** on a song for Play Next / Queue.
-- **Now Playing:** tap the mini player. Swipe down to close.
+- **Now Playing:** tap the mini player. Swipe down to close, swipe the artwork left/right to skip, tap the artwork for ambient mode. The bottom row has lyrics, sleep timer, speed, AirPlay and the queue.
+- **From your PC:** with the iPhone plugged in, open iTunes › your iPhone › File Sharing › mucic and drag songs in (or drop them into Files › On My iPhone › mucic). mucic imports them when it opens.
+- **Settings** (gear in Library): accent colour, background, visualizer, equalizer, haptics, online artwork and lyrics.
 
 ## Roadmap
 
 - [x] **Round 1: a working player:** import, library (songs, albums, artists, genres), search, background playback, lock screen and AirPods controls, shuffle, repeat, resume, Now Playing, mini player, playlists, queue, favorites
 - [x] **Round 2: the big batch:** equalizer + presets, speed, sleep timer, visualizer (blobs / bars / waveform), themes and accent colours, album-art colours, ambient mode, gestures, haptics, lyrics (embedded, .lrc, online), edit info, delete, sorting, Open in mucic, PC drop folder, smart playlists, stats, AirPlay picker
 - [ ] **Round 3:** gapless, crossfade, volume normalization, Wi-Fi transfer
-- [ ] **Round 3: library power:** sorting, Open in, edit song info, delete, Wi-Fi transfer, smart playlists, history and stats
-- [ ] **Round 4: look and feel:** album-art colours, ambient mode, themes, gestures, haptics, lyrics, online artwork and lyrics
-- [ ] **Round 5: experiments:** Home Screen widget, Live Activity / Dynamic Island
+- [ ] **Round 4: experiments:** Home Screen widget, Live Activity / Dynamic Island
 
 ## How it's built
 
