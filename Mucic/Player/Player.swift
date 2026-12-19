@@ -52,6 +52,10 @@ final class Player {
     @ObservationIgnored private var lastFlush = Date()
     @ObservationIgnored private var sessionActive = false
     @ObservationIgnored private var nowPlayingArt: (id: UUID, art: MPMediaItemArtwork?)?
+    /// Gapless/crossfade bookkeeping for the hand-over to the next song.
+    @ObservationIgnored private var chainedIndex: Int?
+    @ObservationIgnored private var transitionTriedFor: UUID?
+    @ObservationIgnored private var measuring: Set<UUID> = []
 
     var current: Track? { queue.indices.contains(index) ? queue[index] : nil }
     var upNext: [Track] { index + 1 < queue.count ? Array(queue[(index + 1)...]) : [] }
@@ -62,6 +66,7 @@ final class Player {
     init() {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, policy: .longFormAudio)
         audio.onFinished = { [weak self] in self?.trackFinished() }
+        audio.onAdvanced = { [weak self] in self?.chainAdvanced() }
         audio.onConfigurationChange = { [weak self] in self?.engineReset() }
         setUpRemoteCommands()
         observeSession()
@@ -142,6 +147,8 @@ final class Player {
     func resume() {
         guard current != nil else { return }
         guard audio.hasFile else { loadCurrent(autoplay: true, at: currentTime); return }
+        chainedIndex = nil
+        transitionTriedFor = nil
         activateSession()
         isPlaying = audio.play(from: currentTime)
         changed()
@@ -159,6 +166,8 @@ final class Player {
     }
 
     func seek(to time: Double) {
+        chainedIndex = nil
+        transitionTriedFor = nil
         currentTime = min(max(0, time), max(duration, 0))
         if isPlaying { audio.play(from: currentTime) }
         changed()
@@ -310,6 +319,8 @@ final class Player {
         countedThisTrack = false
         OnlineLookup.shared.enrich(track)
         if queue.indices.contains(index + 1) { OnlineLookup.shared.prefetchLyrics(queue[index + 1]) }
+        chainedIndex = nil
+        transitionTriedFor = nil
         do {
             try audio.load(url: track.fileURL)
         } catch {
@@ -317,6 +328,8 @@ final class Player {
             changed()
             return
         }
+        audio.setGain(gain(for: track))
+        measureLoudness(track)
         if autoplay {
             activateSession()
             isPlaying = audio.play(from: time)
@@ -373,6 +386,7 @@ final class Player {
         }
         lastTick = now
         countListenIfNeeded(force: false)
+        manageTransition()
         if let end = sleepEnd, now >= end {
             sleepEnd = nil
             pause()
@@ -380,6 +394,127 @@ final class Player {
         }
         if now.timeIntervalSince(lastFlush) > 60 { flushListening() }
         if now.timeIntervalSince(lastSave) > 10 { saveState() }
+    }
+
+    // MARK: Gapless, crossfade, volume normalization
+
+    /// The song that plays after this one on its own.
+    private func upcomingIndex() -> Int? {
+        if repeatMode == .one { return index }
+        if index + 1 < queue.count { return index + 1 }
+        if repeatMode == .all, !queue.isEmpty { return 0 }
+        return nil
+    }
+
+    /// Near the end of a song, lines up the next one: gapless (same deck)
+    /// or a crossfade (second deck), depending on Settings.
+    private func manageTransition() {
+        guard isPlaying, !sleepAtTrackEnd, let cur = current, let ni = upcomingIndex() else {
+            if audio.chainedURL != nil { audio.cancelChain(); chainedIndex = nil }
+            return
+        }
+        let next = queue[ni]
+        let s = AppSettings.shared
+
+        // Something already lined up? Keep it only if it's still the right song.
+        if audio.chainedURL != nil {
+            if chainedIndex != ni || audio.chainedURL?.lastPathComponent != next.fileName {
+                audio.cancelChain()
+                chainedIndex = nil
+                transitionTriedFor = nil
+            }
+            return
+        }
+        guard !audio.isCrossfading else { return }
+
+        let length = audio.duration > 0 ? audio.duration : cur.duration
+        let remaining = (length - currentTime) / Double(max(rate, 0.1))
+        if remaining < 45 { measureLoudness(next) }
+        guard transitionTriedFor != next.id else { return }
+
+        let fade = crossfadeLength(from: cur, to: next, sameSong: ni == index)
+        if fade > 0 {
+            if remaining <= fade {
+                transitionTriedFor = next.id
+                startCrossfade(to: ni, duration: remaining)
+            }
+        } else if s.gapless, remaining <= 6 {
+            transitionTriedFor = next.id
+            if audio.chainNext(url: next.fileURL) { chainedIndex = ni }
+        }
+    }
+
+    private func crossfadeLength(from cur: Track, to next: Track, sameSong: Bool) -> Double {
+        let s = AppSettings.shared
+        guard s.crossfade > 0, !sameSong else { return 0 }
+        // Albums meant to flow into each other stay gapless.
+        if s.crossfadeSkipAlbums, !cur.album.isEmpty, cur.albumKey == next.albumKey,
+           next.trackNumber == cur.trackNumber + 1 { return 0 }
+        // Very short songs don't get a crossfade longer than a third of them.
+        return min(s.crossfade, max(cur.duration, next.duration) / 3)
+    }
+
+    private func startCrossfade(to ni: Int, duration: Double) {
+        let next = queue[ni]
+        guard audio.crossfade(to: next.fileURL, duration: duration, gain: gain(for: next)) else { return }
+        finishedCurrent()
+        index = ni
+        switchedTrack()
+    }
+
+    /// The chained song took over (gapless).
+    private func chainAdvanced() {
+        guard let ni = chainedIndex, queue.indices.contains(ni) else { return }
+        finishedCurrent()
+        index = ni
+        chainedIndex = nil
+        audio.setGain(gain(for: queue[ni]))
+        switchedTrack()
+    }
+
+    /// Bookkeeping when a song ends without going through `loadCurrent`.
+    private func finishedCurrent() {
+        countListenIfNeeded(force: true)
+        flushListening()
+    }
+
+    private func switchedTrack() {
+        listenedThisTrack = 0
+        countedThisTrack = false
+        transitionTriedFor = nil
+        currentTime = audio.currentTime
+        if let t = current {
+            OnlineLookup.shared.enrich(t)
+            measureLoudness(t)
+        }
+        if queue.indices.contains(index + 1) { OnlineLookup.shared.prefetchLyrics(queue[index + 1]) }
+        changed()
+    }
+
+    private func gain(for track: Track) -> Float {
+        AppSettings.shared.normalize ? Loudness.gain(for: track.loudness) : 1
+    }
+
+    /// Normalization was switched on or off in Settings.
+    func applyGain() {
+        if let t = current { audio.setGain(gain(for: t)) }
+        if AppSettings.shared.normalize, let t = current { measureLoudness(t) }
+    }
+
+    /// Measures a song's loudness once (in the background) and remembers it.
+    private func measureLoudness(_ track: Track) {
+        guard AppSettings.shared.normalize, track.loudness == nil, !measuring.contains(track.id) else { return }
+        let id = track.id
+        let url = track.fileURL
+        measuring.insert(id)
+        Task {
+            let value = await Task.detached(priority: .utility) { Loudness.measure(url: url) }.value
+            // A file that can't be measured stays in `measuring`, so it isn't retried every tick.
+            guard let value else { return }
+            measuring.remove(id)
+            track.loudness = value
+            if current?.id == id { audio.setGain(gain(for: track)) }
+        }
     }
 
     /// A song counts as played after 30 seconds or half its length.

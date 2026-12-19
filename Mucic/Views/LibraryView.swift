@@ -15,6 +15,7 @@ struct LibraryView: View {
     @State private var showPicker = false
     @State private var pickerTypes: [UTType] = [.audio]
     @State private var showSettings = false
+    @State private var showWiFi = false
     @State private var selection = Set<UUID>()
     @State private var isSelecting = false
     @Bindable private var settings = AppSettings.shared
@@ -47,6 +48,7 @@ struct LibraryView: View {
                 ToolbarItem(placement: .topBarTrailing) { importMenu }
             }
             .sheet(isPresented: $showSettings) { SettingsView() }
+            .sheet(isPresented: $showWiFi) { WiFiTransferView() }
             .fileImporter(isPresented: $showPicker, allowedContentTypes: pickerTypes,
                           allowsMultipleSelection: true) { result in
                 if case .success(let urls) = result {
@@ -123,6 +125,7 @@ struct LibraryView: View {
         Menu {
             Button("Import Songs", systemImage: "music.note") { openPicker([.audio]) }
             Button("Import a Folder", systemImage: "folder") { openPicker([.folder]) }
+            Button("Wi-Fi Transfer from Computer", systemImage: "wifi") { showWiFi = true }
         } label: {
             Image(systemName: "plus")
         }
@@ -138,6 +141,7 @@ struct LibraryView: View {
             Button("Import Songs") { openPicker([.audio]) }
                 .buttonStyle(.borderedProminent)
             Button("Import a Folder") { openPicker([.folder]) }
+            Button("Wi-Fi Transfer from Computer") { showWiFi = true }
         }
     }
 

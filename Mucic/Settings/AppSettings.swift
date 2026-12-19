@@ -163,6 +163,11 @@ final class AppSettings {
     var eqPreset: String { didSet { d.set(eqPreset, forKey: "eqPreset") } }
     var eqGains: [Float] { didSet { d.set(eqGains, forKey: "eqGains") } }
     var speed: Float { didSet { d.set(speed, forKey: "speed") } }
+    var gapless: Bool { didSet { d.set(gapless, forKey: "gapless") } }
+    /// Crossfade length in seconds; 0 is off.
+    var crossfade: Double { didSet { d.set(crossfade, forKey: "crossfade") } }
+    var crossfadeSkipAlbums: Bool { didSet { d.set(crossfadeSkipAlbums, forKey: "crossfadeSkipAlbums") } }
+    var normalize: Bool { didSet { d.set(normalize, forKey: "normalize") } }
 
     init() {
         let d = UserDefaults.standard
@@ -180,6 +185,10 @@ final class AppSettings {
         eqGains = (gains?.count == 10 ? gains : nil) ?? Array(repeating: 0, count: 10)
         let s = d.float(forKey: "speed")
         speed = s > 0 ? s : 1
+        gapless = d.object(forKey: "gapless") as? Bool ?? true
+        crossfade = d.object(forKey: "crossfade") as? Double ?? 0
+        crossfadeSkipAlbums = d.object(forKey: "crossfadeSkipAlbums") as? Bool ?? true
+        normalize = d.object(forKey: "normalize") as? Bool ?? true
     }
 }
 

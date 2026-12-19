@@ -2,37 +2,74 @@ import Accelerate
 import AVFoundation
 import Foundation
 
-/// AVAudioEngine graph:  player → time/pitch (speed) → 10-band EQ → mixer.
-/// A tap on the mixer feeds the visualizer.
+/// One of the two players ("decks"). Two decks let the next song start
+/// while the current one fades out (crossfade).
+@MainActor
+final class Deck {
+    let node = AVAudioPlayerNode()
+    let bus: AVAudioNodeBus
+    var file: AVAudioFile?
+    var format: AVAudioFormat?
+    /// Player sample time at which `startFrame` of `file` plays.
+    var timeBase: AVAudioFramePosition = 0
+    var startFrame: AVAudioFramePosition = 0
+    var cachedTime: Double = 0
+    var isPlaying = false
+    /// Bumped whenever scheduled audio is thrown away, so stale callbacks are ignored.
+    var generation = 0
+    /// A song scheduled right after the current one on this deck (gapless).
+    var chained: (file: AVAudioFile, boundary: AVAudioFramePosition)?
+
+    init(bus: AVAudioNodeBus) { self.bus = bus }
+
+    var length: Double {
+        guard let file else { return 0 }
+        return Double(file.length) / file.processingFormat.sampleRate
+    }
+}
+
+/// AVAudioEngine graph:
+///   deck A ─┐
+///           ├→ deck mixer → time/pitch (speed) → 10-band EQ → main mixer
+///   deck B ─┘
+/// A tap on the main mixer feeds the visualizer.
 @MainActor
 final class AudioEngine {
     private let engine = AVAudioEngine()
-    private let node = AVAudioPlayerNode()
+    private let decks = [Deck(bus: 0), Deck(bus: 1)]
+    private var activeIndex = 0
+    private let deckMixer = AVAudioMixerNode()
     private let timePitch = AVAudioUnitTimePitch()
     private let eq = AVAudioUnitEQ(numberOfBands: EQPreset.frequencies.count)
     let analyzer = SpectrumAnalyzer()
 
-    private var file: AVAudioFile?
-    private var wiredFormat: AVAudioFormat?
-    private var startFrame: AVAudioFramePosition = 0
-    private var cachedTime: Double = 0
-    /// Bumped whenever scheduled audio is thrown away, so stale
-    /// completion callbacks are ignored.
-    private var generation = 0
     private var tapInstalled = false
-    private(set) var isPlaying = false
     private var configObserver: NSObjectProtocol?
     private var idleStop: Task<Void, Never>?
+    private var fadeTimer: Timer?
+    private var fadingDeck: Deck?
+    /// Volume for the current song (volume normalization).
+    private var activeGain: Float = 1
 
     var onFinished: (() -> Void)?
+    /// A gapless (chained) song just started.
+    var onAdvanced: (() -> Void)?
     var onConfigurationChange: (() -> Void)?
 
-    var hasFile: Bool { file != nil }
+    private var active: Deck { decks[activeIndex] }
+    private var other: Deck { decks[1 - activeIndex] }
+
+    var hasFile: Bool { active.file != nil }
+    var isPlaying: Bool { active.isPlaying }
+    var isCrossfading: Bool { fadingDeck != nil }
+    var duration: Double { active.length }
+    var chainedURL: URL? { active.chained?.file.url }
 
     init() {
-        engine.attach(node)
+        engine.attach(deckMixer)
         engine.attach(timePitch)
         engine.attach(eq)
+        for d in decks { engine.attach(d.node) }
         for (band, freq) in zip(eq.bands, EQPreset.frequencies) {
             band.filterType = .parametric
             band.frequency = freq
@@ -41,9 +78,16 @@ final class AudioEngine {
             band.bypass = false
         }
         eq.bypass = true
-        engine.connect(node, to: timePitch, format: nil)
-        engine.connect(timePitch, to: eq, format: nil)
-        engine.connect(eq, to: engine.mainMixerNode, format: nil)
+
+        let hwRate = engine.outputNode.outputFormat(forBus: 0).sampleRate
+        let fmt = AVAudioFormat(standardFormatWithSampleRate: hwRate > 0 ? hwRate : 44100, channels: 2)!
+        engine.connect(deckMixer, to: timePitch, format: fmt)
+        engine.connect(timePitch, to: eq, format: fmt)
+        engine.connect(eq, to: engine.mainMixerNode, format: fmt)
+        for d in decks {
+            engine.connect(d.node, to: deckMixer, fromBus: 0, toBus: d.bus, format: nil)
+        }
+
         configObserver = NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
         ) { [weak self] _ in
@@ -51,110 +95,233 @@ final class AudioEngine {
         }
     }
 
-    func load(url: URL) throws {
-        stopNode()
-        let f = try AVAudioFile(forReading: url)
-        file = f
-        startFrame = 0
-        cachedTime = 0
-        let fmt = f.processingFormat
-        if wiredFormat?.sampleRate != fmt.sampleRate || wiredFormat?.channelCount != fmt.channelCount {
-            rewire()
-        }
+    private func connect(_ d: Deck, format: AVAudioFormat) {
+        if d.format?.sampleRate == format.sampleRate && d.format?.channelCount == format.channelCount { return }
+        engine.disconnectNodeOutput(d.node)
+        engine.connect(d.node, to: deckMixer, fromBus: 0, toBus: d.bus, format: format)
+        d.format = format
     }
 
-    /// Connects the chain using the current file's format.
+    /// After an audio route change the engine has stopped; connections are kept.
     func rewire() {
-        guard let file else { return }
-        let fmt = file.processingFormat
-        engine.disconnectNodeOutput(node)
-        engine.disconnectNodeOutput(timePitch)
-        engine.disconnectNodeOutput(eq)
-        engine.connect(node, to: timePitch, format: fmt)
-        engine.connect(timePitch, to: eq, format: fmt)
-        engine.connect(eq, to: engine.mainMixerNode, format: fmt)
-        wiredFormat = fmt
+        engine.prepare()
+    }
+
+    // MARK: Loading and playing
+
+    func load(url: URL) throws {
+        finishFade()
+        for d in decks { stop(d) }
+        let f = try AVAudioFile(forReading: url)
+        let d = active
+        connect(d, format: f.processingFormat)
+        d.file = f
+        d.startFrame = 0
+        d.timeBase = 0
+        d.cachedTime = 0
     }
 
     @discardableResult
     func play(from seconds: Double) -> Bool {
-        guard let file else { return false }
-        stopNode()
+        finishFade()
+        let d = active
+        guard let file = d.file else { return false }
+        stop(d)
         let sampleRate = file.processingFormat.sampleRate
         let safeSeconds = seconds.isFinite ? max(0, seconds) : 0
         let start = min(AVAudioFramePosition(safeSeconds * sampleRate), file.length)
         let remaining = file.length - start
-        startFrame = start
-        cachedTime = Double(start) / sampleRate
+        d.startFrame = start
+        d.timeBase = 0
+        d.cachedTime = Double(start) / sampleRate
+        d.node.volume = activeGain
 
-        idleStop?.cancel()
-        idleStop = nil
-        if !engine.isRunning {
-            do { try engine.start() } catch { return false }
-        }
-
-        let gen = generation
+        guard startEngine() else { return false }
+        let gen = d.generation
         guard remaining > 0 else {
             Task { @MainActor [weak self] in
-                guard let self, self.generation == gen else { return }
+                guard let self, d.generation == gen else { return }
                 self.onFinished?()
             }
             return true
         }
-
-        let endTime = Double(file.length) / sampleRate
-        node.scheduleSegment(file, startingFrame: start, frameCount: AVAudioFrameCount(remaining), at: nil,
-                             completionCallbackType: .dataPlayedBack) { [weak self] _ in
-            Task { @MainActor in
-                guard let self, self.generation == gen, self.isPlaying else { return }
-                self.isPlaying = false
-                self.cachedTime = endTime
-                self.onFinished?()
-            }
-        }
-        node.play()
-        isPlaying = true
+        d.node.scheduleSegment(file, startingFrame: start, frameCount: AVAudioFrameCount(remaining), at: nil,
+                               completionCallbackType: .dataPlayedBack,
+                               completionHandler: Self.completion(self, deck: activeIndex, generation: gen))
+        d.node.play()
+        d.isPlaying = true
         return true
     }
 
     /// Keeps the engine warm for a while so pressing play again is instant;
     /// only after 20 s of silence is it paused to save battery.
     func pause() {
-        cachedTime = currentTime
-        stopNode()
+        finishFade()
+        let d = active
+        d.cachedTime = currentTime
+        stop(d)
         analyzer.reset()
         idleStop?.cancel()
         idleStop = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(20))
-            guard let self, !Task.isCancelled, !self.isPlaying else { return }
+            guard let self, !Task.isCancelled, !self.active.isPlaying else { return }
             self.engine.pause()
         }
     }
 
     func stop() {
-        stopNode()
+        finishFade()
+        for d in decks {
+            stop(d)
+            d.file = nil
+            d.cachedTime = 0
+        }
         engine.stop()
-        file = nil
-        cachedTime = 0
         analyzer.reset()
     }
 
-    private func stopNode() {
-        generation += 1
-        node.stop()
-        isPlaying = false
+    private func stop(_ d: Deck) {
+        d.generation += 1
+        d.node.stop()
+        d.isPlaying = false
+        d.chained = nil
     }
 
-    var currentTime: Double {
-        guard isPlaying, let file,
-              let nodeTime = node.lastRenderTime,
-              let playerTime = node.playerTime(forNodeTime: nodeTime) else { return cachedTime }
-        let t = Double(startFrame + playerTime.sampleTime) / playerTime.sampleRate
-        let length = Double(file.length) / file.processingFormat.sampleRate
-        return min(max(0, t), length)
+    private func startEngine() -> Bool {
+        idleStop?.cancel()
+        idleStop = nil
+        if !engine.isRunning {
+            do { try engine.start() } catch { return false }
+        }
+        return true
+    }
+
+    var currentTime: Double { time(of: active) }
+
+    private func time(of d: Deck) -> Double {
+        guard d.isPlaying, let file = d.file,
+              let nodeTime = d.node.lastRenderTime,
+              let playerTime = d.node.playerTime(forNodeTime: nodeTime) else { return d.cachedTime }
+        let frames = playerTime.sampleTime - d.timeBase + d.startFrame
+        let t = Double(frames) / playerTime.sampleRate
+        return min(max(0, t), Double(file.length) / file.processingFormat.sampleRate)
+    }
+
+    /// Built outside the main actor: called on an audio thread.
+    nonisolated private static func completion(_ engine: AudioEngine, deck: Int, generation: Int) -> AVAudioPlayerNodeCompletionHandler {
+        { [weak engine] _ in
+            Task { @MainActor in engine?.segmentEnded(deck: deck, generation: generation) }
+        }
+    }
+
+    private func segmentEnded(deck i: Int, generation: Int) {
+        let d = decks[i]
+        guard d.generation == generation, d.isPlaying else { return }
+        if let next = d.chained {
+            // Gapless hand-over: the next song is already playing on this deck.
+            d.file = next.file
+            d.timeBase = next.boundary
+            d.startFrame = 0
+            d.chained = nil
+            if i == activeIndex { onAdvanced?() }
+            return
+        }
+        d.isPlaying = false
+        d.cachedTime = d.length
+        if i == activeIndex {
+            onFinished?()
+        } else if d === fadingDeck {
+            finishFade()
+        }
+    }
+
+    // MARK: Gapless
+
+    /// Schedules the next song to start the instant this one ends. Only
+    /// possible when both songs have the same sample rate and channels.
+    func chainNext(url: URL) -> Bool {
+        let d = active
+        guard d.isPlaying, d.chained == nil, fadingDeck == nil, let cur = d.file, let fmt = d.format,
+              let f = try? AVAudioFile(forReading: url),
+              f.processingFormat.sampleRate == fmt.sampleRate,
+              f.processingFormat.channelCount == fmt.channelCount else { return false }
+        let boundary = d.timeBase + (cur.length - d.startFrame)
+        d.chained = (f, boundary)
+        d.node.scheduleFile(f, at: nil, completionCallbackType: .dataPlayedBack,
+                            completionHandler: Self.completion(self, deck: activeIndex, generation: d.generation))
+        return true
+    }
+
+    /// The queue changed after the next song was lined up: drop it.
+    func cancelChain() {
+        guard active.chained != nil else { return }
+        let t = currentTime
+        play(from: t)
+    }
+
+    // MARK: Crossfade
+
+    /// Starts `url` on the other deck and fades between the two.
+    func crossfade(to url: URL, duration: Double, gain: Float) -> Bool {
+        guard fadingDeck == nil, active.isPlaying, let f = try? AVAudioFile(forReading: url) else { return false }
+        let old = active
+        let new = other
+        stop(new)
+        connect(new, format: f.processingFormat)
+        new.file = f
+        new.startFrame = 0
+        new.timeBase = 0
+        new.cachedTime = 0
+        new.node.volume = 0
+        guard startEngine() else { return false }
+        let newIndex = 1 - activeIndex
+        new.node.scheduleFile(f, at: nil, completionCallbackType: .dataPlayedBack,
+                              completionHandler: Self.completion(self, deck: newIndex, generation: new.generation))
+        new.node.play()
+        new.isPlaying = true
+
+        old.chained = nil
+        activeIndex = newIndex
+        activeGain = gain
+        fadingDeck = old
+
+        let startVolume = old.node.volume
+        let started = Date()
+        let length = max(0.3, duration)
+        fadeTimer?.invalidate()
+        let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, let fading = self.fadingDeck else { return }
+                let p = min(1, Date().timeIntervalSince(started) / length)
+                // Equal-power curves keep the loudness steady through the fade.
+                fading.node.volume = startVolume * Float(cos(p * .pi / 2))
+                self.active.node.volume = self.activeGain * Float(sin(p * .pi / 2))
+                if p >= 1 { self.finishFade() }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        fadeTimer = timer
+        return true
+    }
+
+    /// Ends a crossfade at once: the old song stops, the new one is at full volume.
+    private func finishFade() {
+        guard let old = fadingDeck else { return }
+        fadeTimer?.invalidate()
+        fadeTimer = nil
+        fadingDeck = nil
+        stop(old)
+        old.file = nil
+        active.node.volume = activeGain
     }
 
     // MARK: Sound settings
+
+    /// Volume for the current song (used by volume normalization).
+    func setGain(_ gain: Float) {
+        activeGain = min(max(gain, 0), 1)
+        if fadingDeck == nil { active.node.volume = activeGain }
+    }
 
     func setRate(_ rate: Float) {
         timePitch.rate = min(max(rate, 0.5), 2)
@@ -185,6 +352,44 @@ final class AudioEngine {
     /// The tap runs on the audio thread, so build it outside the main actor.
     nonisolated private static func makeTap(_ analyzer: SpectrumAnalyzer) -> AVAudioNodeTapBlock {
         { buffer, _ in analyzer.process(buffer) }
+    }
+}
+
+/// Measures how loud a song is, once, so loud songs can be turned down.
+enum Loudness {
+    /// Average loudness in dB (gated like broadcast loudness meters, unweighted).
+    static func measure(url: URL) -> Double? {
+        guard let file = try? AVAudioFile(forReading: url) else { return nil }
+        let fmt = file.processingFormat
+        let block = AVAudioFrameCount(max(1024, fmt.sampleRate * 0.4))
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: block) else { return nil }
+        var energies: [Float] = []
+        while file.framePosition < file.length {
+            do { try file.read(into: buffer, frameCount: block) } catch { break }
+            let n = Int(buffer.frameLength)
+            guard n > 0, let channels = buffer.floatChannelData else { break }
+            var sum: Float = 0
+            for c in 0..<Int(fmt.channelCount) {
+                var ms: Float = 0
+                vDSP_measqv(channels[c], 1, &ms, vDSP_Length(n))
+                sum += ms
+            }
+            energies.append(sum / Float(max(1, fmt.channelCount)))
+        }
+        let audible = energies.filter { $0 > 1e-7 }   // ignore silence (below -70 dB)
+        guard !audible.isEmpty else { return nil }
+        let firstMean = audible.reduce(0, +) / Float(audible.count)
+        let loud = audible.filter { $0 > firstMean * 0.1 }   // ignore quiet parts (10 dB below average)
+        let set = loud.isEmpty ? audible : loud
+        let mean = set.reduce(0, +) / Float(set.count)
+        return Double(10 * log10f(mean))
+    }
+
+    /// Turns songs louder than the target down (never up, to avoid distortion).
+    static func gain(for loudness: Double?) -> Float {
+        guard let loudness else { return 1 }
+        let db = min(0, max(-12, -14 - loudness))
+        return powf(10, Float(db) / 20)
     }
 }
 

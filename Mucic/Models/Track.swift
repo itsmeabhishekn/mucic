@@ -30,6 +30,8 @@ final class Track {
     var lyricsLookedUp: Bool = false
     var artworkLookedUp: Bool = false
     var listenedSeconds: Double = 0
+    // Added in round 3: measured loudness in dB, for volume normalization.
+    var loudness: Double? = nil
 
     init(id: UUID, fileName: String, originalName: String, fileSize: Int64, meta: TrackMetadata) {
         self.id = id

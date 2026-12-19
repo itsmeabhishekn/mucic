@@ -5,6 +5,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
     @Environment(LibraryImporter.self) private var importer
+    @Environment(Player.self) private var player
     @Query private var tracks: [Track]
     @Bindable private var settings = AppSettings.shared
     private let lookup = OnlineLookup.shared
@@ -53,12 +54,26 @@ struct SettingsView: View {
                     Text("Album-art colours tint Now Playing to match each song. Tap the artwork in Now Playing for ambient mode.")
                 }
 
-                Section("Sound") {
+                Section {
                     NavigationLink {
                         EqualizerView()
                     } label: {
                         LabeledContent("Equalizer", value: settings.eqEnabled ? settings.eqPreset : "Off")
                     }
+                    Toggle("Gapless playback", isOn: $settings.gapless)
+                    VStack(alignment: .leading, spacing: 6) {
+                        LabeledContent("Crossfade", value: settings.crossfade == 0 ? "Off" : "\(Int(settings.crossfade)) s")
+                        Slider(value: $settings.crossfade, in: 0...12, step: 1)
+                    }
+                    if settings.crossfade > 0 {
+                        Toggle("Keep albums gapless", isOn: $settings.crossfadeSkipAlbums)
+                    }
+                    Toggle("Volume normalization", isOn: $settings.normalize)
+                        .onChange(of: settings.normalize) { _, _ in player.applyGain() }
+                } header: {
+                    Text("Sound")
+                } footer: {
+                    Text("Gapless removes the silence between songs. Crossfade blends each song into the next; \"Keep albums gapless\" skips it between consecutive album tracks. Normalization measures each song once and turns loud ones down, so the volume stays even.")
                 }
 
                 Section {
@@ -114,7 +129,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Library")
                 } footer: {
-                    Text("From your PC: plug in the iPhone, open iTunes › your phone › File Sharing › mucic, and drag songs in. Or drop them into Files › On My iPhone › mucic. mucic picks them up when it opens.")
+                    Text("From your computer: Library › + › Wi-Fi Transfer, then open the address it shows in a browser. Or with a cable: iTunes › your iPhone › File Sharing › mucic. Files dropped into Files › On My iPhone › mucic are picked up too.")
                 }
 
                 Section("About") {
