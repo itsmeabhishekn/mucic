@@ -45,7 +45,7 @@ struct TrackListRows: View {
     @Environment(Player.self) private var player
 
     var body: some View {
-        ForEach(Array(tracks.enumerated()), id: \.offset) { i, track in
+        ForEach(Array(tracks.enumerated()), id: \.element.id) { i, track in
             Button {
                 Haptics.tap()
                 player.play(tracks, startAt: i)
@@ -101,51 +101,82 @@ struct TrackListScreen: View {
 
 // MARK: Long-press menu and swipe actions for a song
 
+struct TrackBatch: Identifiable {
+    let id = UUID()
+    let tracks: [Track]
+}
+
+/// One shared place for the song popups (edit, add to playlist, delete),
+/// instead of every row in a long list carrying its own.
+@MainActor
+@Observable
+final class TrackActionCenter {
+    var editing: Track?
+    var addingToPlaylist: TrackBatch?
+    var deleting: Track?
+}
+
 struct TrackActions: ViewModifier {
     let track: Track
     @Environment(Player.self) private var player
-    @Environment(\.modelContext) private var context
-    @State private var showAddToPlaylist = false
-    @State private var showEdit = false
-    @State private var confirmDelete = false
+    @Environment(TrackActionCenter.self) private var actions
 
     func body(content: Content) -> some View {
         content
             .contextMenu {
                 Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { player.playNext(track) }
                 Button("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") { player.addToQueue(track) }
-                Button("Add to Playlist…", systemImage: "music.note.list") { showAddToPlaylist = true }
+                Button("Add to Playlist…", systemImage: "music.note.list") {
+                    actions.addingToPlaylist = TrackBatch(tracks: [track])
+                }
                 Divider()
                 Button(track.isFavorite ? "Remove from Favorites" : "Add to Favorites",
                        systemImage: track.isFavorite ? "heart.slash" : "heart") {
                     Haptics.select()
                     track.isFavorite.toggle()
                 }
-                Button("Edit Info", systemImage: "pencil") { showEdit = true }
+                Button("Edit Info", systemImage: "pencil") { actions.editing = track }
                 Divider()
-                Button("Delete from Library", systemImage: "trash", role: .destructive) { confirmDelete = true }
+                Button("Delete from Library", systemImage: "trash", role: .destructive) { actions.deleting = track }
             }
             .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                Button { player.playNext(track) } label: {
+                Button { Haptics.tap(); player.playNext(track) } label: {
                     Label("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward")
                 }
                 .tint(Theme.accent)
-                Button { player.addToQueue(track) } label: {
+                Button { Haptics.tap(); player.addToQueue(track) } label: {
                     Label("Queue", systemImage: "text.line.last.and.arrowtriangle.forward")
                 }
                 .tint(.indigo)
             }
-            .sheet(isPresented: $showAddToPlaylist) {
-                AddToPlaylistSheet(tracks: [track])
-            }
-            .sheet(isPresented: $showEdit) {
+    }
+}
+
+/// Hosts the shared song popups. Attached once, at the root.
+struct TrackActionPresenter: ViewModifier {
+    @Environment(Player.self) private var player
+    @Environment(\.modelContext) private var context
+    @Bindable var actions: TrackActionCenter
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(item: $actions.editing) { track in
                 EditTrackSheet(track: track)
             }
-            .confirmationDialog("Delete “\(track.title)”?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            .sheet(item: $actions.addingToPlaylist) { batch in
+                AddToPlaylistSheet(tracks: batch.tracks)
+            }
+            .confirmationDialog(
+                "Delete “\(actions.deleting?.title ?? "")”?",
+                isPresented: Binding(get: { actions.deleting != nil }, set: { if !$0 { actions.deleting = nil } }),
+                titleVisibility: .visible,
+                presenting: actions.deleting
+            ) { track in
                 Button("Delete Song", role: .destructive) {
                     LibraryActions.delete([track], context: context, player: player)
+                    actions.deleting = nil
                 }
-            } message: {
+            } message: { _ in
                 Text("The file is removed from your iPhone. This can't be undone.")
             }
     }

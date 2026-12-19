@@ -185,18 +185,24 @@ final class AppSettings {
 
 @MainActor
 enum Haptics {
+    private static let impact = UIImpactFeedbackGenerator(style: .light)
+    private static let selection = UISelectionFeedbackGenerator()
+    private static let notification = UINotificationFeedbackGenerator()
+
     static func tap() {
         guard AppSettings.shared.haptics else { return }
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        impact.impactOccurred()
+        impact.prepare()
     }
 
     static func select() {
         guard AppSettings.shared.haptics else { return }
-        UISelectionFeedbackGenerator().selectionChanged()
+        selection.selectionChanged()
+        selection.prepare()
     }
 
     static func success() {
         guard AppSettings.shared.haptics else { return }
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        notification.notificationOccurred(.success)
     }
 }

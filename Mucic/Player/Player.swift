@@ -46,6 +46,12 @@ final class Player {
     @ObservationIgnored private var lastTick: Date?
     @ObservationIgnored private var listenedThisTrack: Double = 0
     @ObservationIgnored private var countedThisTrack = false
+    /// Listening time not yet written to the song (writing every tick made
+    /// every library screen redraw 4 times a second).
+    @ObservationIgnored private var pendingListen: Double = 0
+    @ObservationIgnored private var lastFlush = Date()
+    @ObservationIgnored private var sessionActive = false
+    @ObservationIgnored private var nowPlayingArt: (id: UUID, art: MPMediaItemArtwork?)?
 
     var current: Track? { queue.indices.contains(index) ? queue[index] : nil }
     var upNext: [Track] { index + 1 < queue.count ? Array(queue[(index + 1)...]) : [] }
@@ -129,6 +135,7 @@ final class Player {
         audio.pause()
         isPlaying = false
         lastTick = nil
+        flushListening()
         changed()
     }
 
@@ -276,6 +283,7 @@ final class Player {
             changed()
             return
         }
+        flushListening()
         currentTime = time
         listenedThisTrack = 0
         countedThisTrack = false
@@ -297,7 +305,15 @@ final class Player {
     }
 
     private func activateSession() {
-        try? AVAudioSession.sharedInstance().setActive(true)
+        guard !sessionActive else { return }
+        sessionActive = (try? AVAudioSession.sharedInstance().setActive(true)) != nil
+    }
+
+    private func flushListening() {
+        guard pendingListen > 0 else { return }
+        current?.listenedSeconds += pendingListen
+        pendingListen = 0
+        lastFlush = Date()
     }
 
     private func engineReset() {
@@ -306,6 +322,7 @@ final class Player {
     }
 
     /// Runs after every state change: lock screen info, timer, saving.
+    /// While playing, saving happens every 10 s from `tick` instead.
     private func changed() {
         updateNowPlaying()
         if isPlaying {
@@ -320,7 +337,7 @@ final class Player {
             timer?.invalidate()
             timer = nil
         }
-        saveState()
+        if !isPlaying || Date().timeIntervalSince(lastSave) > 2 { saveState() }
     }
 
     private func tick() {
@@ -330,7 +347,7 @@ final class Player {
         if let last = lastTick {
             let dt = min(now.timeIntervalSince(last), 1)
             listenedThisTrack += dt
-            current?.listenedSeconds += dt
+            pendingListen += dt
         }
         lastTick = now
         countListenIfNeeded(force: false)
@@ -339,7 +356,8 @@ final class Player {
             pause()
             return
         }
-        if now.timeIntervalSince(lastSave) > 5 { saveState() }
+        if now.timeIntervalSince(lastFlush) > 60 { flushListening() }
+        if now.timeIntervalSince(lastSave) > 10 { saveState() }
     }
 
     /// A song counts as played after 30 seconds or half its length.
@@ -372,9 +390,11 @@ final class Player {
             MPNowPlayingInfoPropertyPlaybackQueueIndex: index,
             MPNowPlayingInfoPropertyPlaybackQueueCount: queue.count,
         ]
-        if let data = t.artwork, let image = UIImage(data: data) {
-            info[MPMediaItemPropertyArtwork] = Self.makeArtwork(image)
+        if nowPlayingArt?.id != t.id {
+            let art = t.artwork.flatMap { UIImage(data: $0) }.map { Self.makeArtwork($0) }
+            nowPlayingArt = (t.id, art)
         }
+        if let art = nowPlayingArt?.art { info[MPMediaItemPropertyArtwork] = art }
         center.nowPlayingInfo = info
         center.playbackState = isPlaying ? .playing : .paused
     }
@@ -435,6 +455,7 @@ final class Player {
         guard let type, let kind = AVAudioSession.InterruptionType(rawValue: type) else { return }
         switch kind {
         case .began:
+            sessionActive = false
             if isPlaying {
                 pausedByInterruption = true
                 pause()
@@ -463,6 +484,7 @@ final class Player {
 
     func saveState() {
         lastSave = Date()
+        flushListening()
         let s = SavedState(queue: queue.map(\.id), original: original.map(\.id), index: index,
                            time: currentTime, shuffle: shuffle, repeatMode: repeatMode.rawValue)
         if let data = try? JSONEncoder().encode(s) {

@@ -6,6 +6,7 @@ struct MucicApp: App {
     let container: ModelContainer
     @State private var player = Player()
     @State private var importer = LibraryImporter()
+    @State private var actions = TrackActionCenter()
 
     init() {
         LibraryStore.prepare()
@@ -35,6 +36,7 @@ struct MucicApp: App {
             RootView()
                 .environment(player)
                 .environment(importer)
+                .environment(actions)
                 .tint(Theme.accent)
                 .preferredColorScheme(.dark)
         }

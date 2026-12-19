@@ -55,7 +55,7 @@ struct LyricsView: View {
             if parsed.lines.isEmpty {
                 empty
             } else if parsed.synced {
-                synced(parsed.lines)
+                SyncedLyrics(lines: parsed.lines)
             } else {
                 ScrollView {
                     Text(parsed.lines.map(\.text).joined(separator: "\n"))
@@ -72,10 +72,38 @@ struct LyricsView: View {
                              startPoint: .top, endPoint: .bottom))
     }
 
-    private func synced(_ lines: [LyricLine]) -> some View {
+    private var empty: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "quote.bubble").font(.largeTitle).foregroundStyle(color)
+            Text("No lyrics for this song").font(.headline)
+            Text("Add them in Edit Info, put a .lrc file next to the song, or search online.")
+                .font(.subheadline).foregroundStyle(.white.opacity(0.6)).multilineTextAlignment(.center)
+            Button {
+                searching = true
+                Task {
+                    await OnlineLookup.shared.findLyrics(track)
+                    searching = false
+                }
+            } label: {
+                if searching { ProgressView() } else { Label("Search online", systemImage: "magnifyingglass") }
+            }
+            .buttonStyle(.bordered)
+            .disabled(searching)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding()
+    }
+}
+
+/// Only this part re-renders as the song plays.
+struct SyncedLyrics: View {
+    let lines: [LyricLine]
+    @Environment(Player.self) private var player
+
+    var body: some View {
         let now = player.currentTime + 0.25
         let active = lines.lastIndex { ($0.time ?? 0) <= now }
-        return ScrollViewReader { proxy in
+        ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     ForEach(lines) { line in
@@ -103,27 +131,5 @@ struct LyricsView: View {
                 if let active { proxy.scrollTo(active, anchor: .center) }
             }
         }
-    }
-
-    private var empty: some View {
-        VStack(spacing: 14) {
-            Image(systemName: "quote.bubble").font(.largeTitle).foregroundStyle(color)
-            Text("No lyrics for this song").font(.headline)
-            Text("Add them in Edit Info, put a .lrc file next to the song, or search online.")
-                .font(.subheadline).foregroundStyle(.white.opacity(0.6)).multilineTextAlignment(.center)
-            Button {
-                searching = true
-                Task {
-                    await OnlineLookup.shared.findLyrics(track)
-                    searching = false
-                }
-            } label: {
-                if searching { ProgressView() } else { Label("Search online", systemImage: "magnifyingglass") }
-            }
-            .buttonStyle(.bordered)
-            .disabled(searching)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding()
     }
 }

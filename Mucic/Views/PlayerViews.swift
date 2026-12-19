@@ -64,7 +64,6 @@ struct MiniPlayer: View {
 struct NowPlayingView: View {
     @Environment(Player.self) private var player
     @Environment(\.dismiss) private var dismiss
-    @State private var scrub: Double?
     @State private var showQueue = false
     @State private var showAddToPlaylist = false
     @State private var showEdit = false
@@ -153,7 +152,7 @@ struct NowPlayingView: View {
                 }
                 Spacer(minLength: 12)
                 titleRow(accent)
-                scrubber.padding(.top, 18)
+                ScrubberView().padding(.top, 18)
                 controls(accent).padding(.top, 14)
                 Spacer(minLength: 12)
                 bottomBar(accent)
@@ -178,10 +177,7 @@ struct NowPlayingView: View {
                 }
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 32)
-                ProgressView(value: min(player.currentTime, max(player.duration, 1)), total: max(player.duration, 1))
-                    .progressViewStyle(.linear)
-                    .tint(accent.opacity(0.8))
-                    .frame(width: 160)
+                AmbientProgress(accent: accent)
                 Spacer()
                 Text("Tap to exit · double-tap to play/pause")
                     .font(.caption)
@@ -276,29 +272,6 @@ struct NowPlayingView: View {
                 }
                 .buttonStyle(.plain)
             }
-        }
-    }
-
-    private var scrubber: some View {
-        let shown = scrub ?? player.currentTime
-        return VStack(spacing: 6) {
-            Slider(
-                value: Binding(get: { scrub ?? player.currentTime }, set: { scrub = $0 }),
-                in: 0...max(player.duration, 1),
-                onEditingChanged: { editing in
-                    if !editing, let s = scrub {
-                        player.seek(to: s)
-                        scrub = nil
-                    }
-                }
-            )
-            HStack {
-                Text(shown.mmss)
-                Spacer()
-                Text("-" + max(0, player.duration - shown).mmss)
-            }
-            .font(.caption.monospacedDigit())
-            .foregroundStyle(.white.opacity(0.6))
         }
     }
 
@@ -424,6 +397,48 @@ struct SpeedMenu: View {
     }
 }
 
+/// The only parts of Now Playing that change every tick live in their own
+/// small views, so the rest of the screen doesn't redraw 4 times a second.
+struct ScrubberView: View {
+    @Environment(Player.self) private var player
+    @State private var scrub: Double?
+
+    var body: some View {
+        let shown = scrub ?? player.currentTime
+        VStack(spacing: 6) {
+            Slider(
+                value: Binding(get: { scrub ?? player.currentTime }, set: { scrub = $0 }),
+                in: 0...max(player.duration, 1),
+                onEditingChanged: { editing in
+                    if !editing, let s = scrub {
+                        player.seek(to: s)
+                        scrub = nil
+                    }
+                }
+            )
+            HStack {
+                Text(shown.mmss)
+                Spacer()
+                Text("-" + max(0, player.duration - shown).mmss)
+            }
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.white.opacity(0.6))
+        }
+    }
+}
+
+struct AmbientProgress: View {
+    let accent: Color
+    @Environment(Player.self) private var player
+
+    var body: some View {
+        ProgressView(value: min(player.currentTime, max(player.duration, 1)), total: max(player.duration, 1))
+            .progressViewStyle(.linear)
+            .tint(accent.opacity(0.8))
+            .frame(width: 160)
+    }
+}
+
 /// The system AirPlay / Bluetooth speaker picker.
 struct AirPlayButton: UIViewRepresentable {
     func makeUIView(context: Context) -> AVRoutePickerView {
@@ -436,12 +451,15 @@ struct AirPlayButton: UIViewRepresentable {
     func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
 }
 
-/// Blurred, slowly drifting album art behind Now Playing.
+/// Blurred, slowly drifting album art behind Now Playing. The blur is done
+/// once per song on a tiny image; animating it only moves a bitmap.
 struct AmbientBackground: View {
     let track: Track?
     var tint: Color
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var drift = false
+    @State private var image: UIImage?
+    @State private var imageID: UUID?
 
     var body: some View {
         ZStack {
@@ -451,15 +469,14 @@ struct AmbientBackground: View {
             }
             Color.clear
                 .overlay {
-                    if let track, let img = ArtworkCache.shared.image(for: track, size: 120) {
-                        Image(uiImage: img)
+                    if let image, imageID == track?.id {
+                        Image(uiImage: image)
                             .resizable()
+                            .interpolation(.medium)
                             .scaledToFill()
-                            .scaleEffect(drift ? 1.9 : 1.6)
-                            .rotationEffect(.degrees(drift ? 10 : -10))
-                            .blur(radius: 70)
-                            .opacity(0.7)
-                            .id(track.id)
+                            .scaleEffect(drift ? 1.5 : 1.25)
+                            .rotationEffect(.degrees(drift ? 8 : -8))
+                            .opacity(0.75)
                             .transition(.opacity)
                     }
                 }
@@ -468,7 +485,13 @@ struct AmbientBackground: View {
                            startPoint: .top, endPoint: .bottom)
         }
         .ignoresSafeArea()
-        .animation(.easeInOut(duration: 0.9), value: track?.id)
+        .animation(.easeInOut(duration: 0.8), value: imageID)
+        .task(id: track.map { ArtworkCache.shared.key($0.id, 0) }) {
+            guard let track else { image = nil; imageID = nil; return }
+            let img = await ArtworkCache.shared.blurred(track)
+            image = img
+            imageID = track.id
+        }
         .onAppear {
             guard !reduceMotion else { return }
             withAnimation(.easeInOut(duration: 14).repeatForever(autoreverses: true)) { drift = true }

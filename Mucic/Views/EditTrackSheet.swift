@@ -31,7 +31,10 @@ struct EditTrackSheet: View {
                             }
                             .disabled(searchingArt)
                             if track.artwork != nil {
-                                Button("Remove", systemImage: "trash", role: .destructive) { track.artwork = nil }
+                                Button("Remove", systemImage: "trash", role: .destructive) {
+                                    track.artwork = nil
+                                    ArtworkCache.shared.invalidate(track.id)
+                                }
                             }
                         }
                         .buttonStyle(.borderless)
@@ -92,6 +95,7 @@ struct EditTrackSheet: View {
                     if let data = try? await item.loadTransferable(type: Data.self),
                        let small = ImportHelpers.downscale(data) {
                         track.artwork = small
+                        ArtworkCache.shared.invalidate(track.id)
                     }
                     photo = nil
                 }

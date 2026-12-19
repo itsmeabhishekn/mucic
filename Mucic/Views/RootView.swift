@@ -4,6 +4,7 @@ import SwiftUI
 struct RootView: View {
     @Environment(Player.self) private var player
     @Environment(LibraryImporter.self) private var importer
+    @Environment(TrackActionCenter.self) private var actions
     @Environment(\.modelContext) private var context
     @Environment(\.scenePhase) private var scenePhase
     @State private var showNowPlaying = false
@@ -42,6 +43,7 @@ struct RootView: View {
                 player.saveState()
             }
         }
+        .modifier(TrackActionPresenter(actions: actions))
         .onOpenURL { url in
             importer.importItems([url], into: context)
         }

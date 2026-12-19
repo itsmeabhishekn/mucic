@@ -42,6 +42,7 @@ final class OnlineLookup {
         track.artworkLookedUp = true
         guard let data = await Self.fetchArtwork(artist: track.artist, album: track.album, title: track.title) else { return false }
         track.artwork = data
+        ArtworkCache.shared.invalidate(track.id)
         return true
     }
 
@@ -58,7 +59,11 @@ final class OnlineLookup {
                 batchStatus = "Searching \(i + 1) of \(albums.count)…"
                 guard let first = group.first else { continue }
                 if let data = await Self.fetchArtwork(artist: first.artist, album: first.album, title: first.title) {
-                    for t in group { t.artwork = data; t.artworkLookedUp = true }
+                    for t in group {
+                        t.artwork = data
+                        t.artworkLookedUp = true
+                        ArtworkCache.shared.invalidate(t.id)
+                    }
                     found += 1
                 } else {
                     for t in group { t.artworkLookedUp = true }

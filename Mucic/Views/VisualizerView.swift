@@ -46,9 +46,7 @@ struct VisualizerView: View {
             let y = mid - CGFloat(v) * mid * 0.9
             if i == 0 { path.move(to: CGPoint(x: x, y: y)) } else { path.addLine(to: CGPoint(x: x, y: y)) }
         }
-        var glow = ctx
-        glow.addFilter(.blur(radius: 6))
-        glow.stroke(path, with: .color(color.opacity(0.6)), style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
+        ctx.stroke(path, with: .color(color.opacity(0.25)), style: StrokeStyle(lineWidth: 7, lineCap: .round, lineJoin: .round))
         ctx.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
     }
 
@@ -60,19 +58,23 @@ struct VisualizerView: View {
         }
         let bass = level(0..<6), mid = level(6..<18), high = level(18..<32)
         let base = min(size.width, size.height)
-        var c = ctx
-        c.addFilter(.blur(radius: base * 0.12))
         let blobs: [(level: CGFloat, speed: Double, phase: Double, scale: CGFloat, opacity: Double)] = [
             (bass, 0.21, 0, 0.55, 0.75),
             (mid, 0.33, 2.1, 0.42, 0.6),
             (high, 0.47, 4.2, 0.32, 0.5),
         ]
         for b in blobs {
-            let r = base * b.scale * (0.55 + b.level * 0.75)
+            let r = base * b.scale * (0.8 + b.level * 0.9)
             let cx = size.width / 2 + CGFloat(cos(t * b.speed + b.phase)) * size.width * 0.18
             let cy = size.height / 2 + CGFloat(sin(t * b.speed * 1.3 + b.phase)) * size.height * 0.16
             let rect = CGRect(x: cx - r / 2, y: cy - r / 2, width: r, height: r)
-            c.fill(Path(ellipseIn: rect), with: .color(color.opacity(b.opacity * (0.5 + Double(b.level)))))
+            // Soft radial gradients look like blurred blobs without a costly blur.
+            let o = min(1, b.opacity * (0.5 + Double(b.level)))
+            let g = Gradient(stops: [.init(color: color.opacity(o), location: 0),
+                                     .init(color: color.opacity(o * 0.35), location: 0.5),
+                                     .init(color: color.opacity(0), location: 1)])
+            ctx.fill(Path(ellipseIn: rect), with: .radialGradient(g, center: CGPoint(x: cx, y: cy),
+                                                                   startRadius: 0, endRadius: r / 2))
         }
     }
 }

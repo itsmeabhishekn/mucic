@@ -1,3 +1,6 @@
+import CoreImage
+import ImageIO
+import Observation
 import SwiftUI
 import UIKit
 
@@ -23,44 +26,108 @@ extension Double {
     }
 }
 
-/// Small in-memory cache of decoded, resized artwork.
+/// Decoded, resized artwork. Decoding happens off the main thread, so lists
+/// scroll smoothly; songs without artwork are remembered so their (empty)
+/// artwork isn't read again and again.
 @MainActor
+@Observable
 final class ArtworkCache {
     static let shared = ArtworkCache()
-    private let cache = NSCache<NSString, UIImage>()
 
-    func image(for track: Track, size: CGFloat) -> UIImage? {
-        guard let data = track.artwork else { return nil }
-        let key = "\(track.id.uuidString)-\(Int(size))-\(data.count)" as NSString
-        if let hit = cache.object(forKey: key) { return hit }
-        guard let img = UIImage(data: data) else { return nil }
+    /// Bumped when a song's artwork changes, so views reload it.
+    private var versions: [UUID: Int] = [:]
+    @ObservationIgnored private let cache = NSCache<NSString, UIImage>()
+    @ObservationIgnored private var missing: Set<UUID> = []
+
+    nonisolated private static let ciContext = CIContext(options: [.useSoftwareRenderer: false])
+
+    func key(_ id: UUID, _ size: CGFloat) -> String { "\(id.uuidString)-\(Int(size))-\(versions[id] ?? 0)" }
+
+    func cached(_ track: Track, size: CGFloat) -> UIImage? {
+        cache.object(forKey: key(track.id, size) as NSString)
+    }
+
+    func load(_ track: Track, size: CGFloat) async -> UIImage? {
+        let id = track.id
+        let k = key(id, size) as NSString
+        if let hit = cache.object(forKey: k) { return hit }
+        if missing.contains(id) { return nil }
+        guard let data = track.artwork else { missing.insert(id); return nil }
         let px = size * 3
-        let s = img.size
-        let scale = min(1, px / max(s.width, s.height, 1))
-        let target = CGSize(width: s.width * scale, height: s.height * scale)
-        let thumb = img.preparingThumbnail(of: target) ?? img
-        cache.setObject(thumb, forKey: key)
-        return thumb
+        let img = await Task.detached(priority: .userInitiated) { Self.decode(data, maxPixel: px) }.value
+        if let img { cache.setObject(img, forKey: k) }
+        return img
+    }
+
+    /// A small, heavily blurred copy for backgrounds; blurred once, then just scaled.
+    func blurred(_ track: Track) async -> UIImage? {
+        let id = track.id
+        let k = ("blur-" + key(id, 0)) as NSString
+        if let hit = cache.object(forKey: k) { return hit }
+        if missing.contains(id) { return nil }
+        guard let data = track.artwork else { missing.insert(id); return nil }
+        let img = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+            guard let small = Self.decode(data, maxPixel: 96)?.cgImage else { return nil }
+            let input = CIImage(cgImage: small)
+            let blurred = input.clampedToExtent()
+                .applyingGaussianBlur(sigma: 9)
+                .cropped(to: input.extent)
+            guard let out = Self.ciContext.createCGImage(blurred, from: input.extent) else { return nil }
+            return UIImage(cgImage: out)
+        }.value
+        if let img { cache.setObject(img, forKey: k) }
+        return img
+    }
+
+    func invalidate(_ id: UUID) {
+        versions[id, default: 0] += 1
+        missing.remove(id)
+        ArtColor.shared.invalidate(id)
+    }
+
+    nonisolated static func decode(_ data: Data, maxPixel: CGFloat) -> UIImage? {
+        guard let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(1, Int(maxPixel)),
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
+        return UIImage(cgImage: cg)
     }
 }
 
-/// Picks a bright, characterful colour out of a song's artwork.
+/// Picks a bright, characterful colour out of a song's artwork (in the background).
 @MainActor
+@Observable
 final class ArtColor {
     static let shared = ArtColor()
-    private var cache: [String: Color] = [:]
+    private var colors: [UUID: Color] = [:]
+    @ObservationIgnored private var started: Set<UUID> = []
 
     func color(for track: Track) -> Color? {
-        guard let data = track.artwork else { return nil }
-        let key = "\(track.id.uuidString)-\(data.count)"
-        if let hit = cache[key] { return hit }
-        guard let img = UIImage(data: data), let c = Self.dominant(img) else { return nil }
-        cache[key] = c
-        return c
+        let id = track.id
+        if let c = colors[id] { return c }
+        if !started.contains(id) {
+            started.insert(id)
+            Task {
+                guard let data = track.artwork else { return }
+                if let c = await Task.detached(priority: .utility, operation: { Self.dominant(data) }).value {
+                    colors[id] = c
+                }
+            }
+        }
+        return nil
     }
 
-    private static func dominant(_ image: UIImage) -> Color? {
-        guard let cg = image.cgImage else { return nil }
+    func invalidate(_ id: UUID) {
+        started.remove(id)
+        colors[id] = nil
+    }
+
+    nonisolated private static func dominant(_ data: Data) -> Color? {
+        guard let cg = ArtworkCache.decode(data, maxPixel: 48)?.cgImage else { return nil }
         let side = 16
         var pixels = [UInt8](repeating: 0, count: side * side * 4)
         let drawn: Bool = pixels.withUnsafeMutableBytes { buf in
@@ -83,9 +150,8 @@ final class ArtColor {
             let score = s * 0.7 + b * 0.3
             if score > best.score { best = (score, h, s, b) }
         }
-        guard best.score >= 0 else { return nil }
-        // Grey artwork: fall back to the theme accent.
-        if best.s < 0.18 { return nil }
+        // Grey or dark artwork: keep the theme accent.
+        guard best.score >= 0, best.s >= 0.18 else { return nil }
         return Color(hue: Double(best.h), saturation: Double(min(max(best.s, 0.45), 0.85)),
                      brightness: Double(max(best.b, 0.85)))
     }
@@ -97,24 +163,34 @@ struct ArtworkView: View {
     var size: CGFloat?
     var corner: CGFloat = 8
 
+    @State private var image: UIImage?
+    @State private var loadedKey: String?
+
     var body: some View {
-        let cacheSize = size ?? 300
-        Group {
-            if let track, let img = ArtworkCache.shared.image(for: track, size: cacheSize) {
-                Image(uiImage: img).resizable().scaledToFill()
+        let cacheSize = size ?? 200
+        let key = track.map { ArtworkCache.shared.key($0.id, cacheSize) }
+        let shown = track.flatMap { ArtworkCache.shared.cached($0, size: cacheSize) }
+            ?? (loadedKey == key ? image : nil)
+        ZStack {
+            if let shown {
+                Image(uiImage: shown).resizable().scaledToFill()
             } else {
-                ZStack {
-                    LinearGradient(colors: [Color(white: 0.2), Color(white: 0.1)],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing)
-                    Image(systemName: "music.note")
-                        .font(.system(size: cacheSize * 0.32, weight: .light))
-                        .foregroundStyle(Theme.accent.opacity(0.7))
-                }
+                LinearGradient(colors: [Color(white: 0.2), Color(white: 0.1)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                Image(systemName: "music.note")
+                    .font(.system(size: cacheSize * 0.32, weight: .light))
+                    .foregroundStyle(Theme.accent.opacity(0.7))
             }
         }
         .frame(width: size, height: size)
         .frame(maxWidth: size == nil ? .infinity : nil)
         .aspectRatio(1, contentMode: .fit)
         .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+        .task(id: key) {
+            guard let track, let key else { image = nil; loadedKey = nil; return }
+            let img = await ArtworkCache.shared.load(track, size: cacheSize)
+            image = img
+            loadedKey = key
+        }
     }
 }

@@ -22,6 +22,7 @@ final class AudioEngine {
     private var tapInstalled = false
     private(set) var isPlaying = false
     private var configObserver: NSObjectProtocol?
+    private var idleStop: Task<Void, Never>?
 
     var onFinished: (() -> Void)?
     var onConfigurationChange: (() -> Void)?
@@ -86,6 +87,8 @@ final class AudioEngine {
         startFrame = start
         cachedTime = Double(start) / sampleRate
 
+        idleStop?.cancel()
+        idleStop = nil
         if !engine.isRunning {
             do { try engine.start() } catch { return false }
         }
@@ -114,11 +117,18 @@ final class AudioEngine {
         return true
     }
 
+    /// Keeps the engine warm for a while so pressing play again is instant;
+    /// only after 20 s of silence is it paused to save battery.
     func pause() {
         cachedTime = currentTime
         stopNode()
-        engine.pause()
         analyzer.reset()
+        idleStop?.cancel()
+        idleStop = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(20))
+            guard let self, !Task.isCancelled, !self.isPlaying else { return }
+            self.engine.pause()
+        }
     }
 
     func stop() {
