@@ -40,6 +40,7 @@ jobs:
             -destination 'generic/platform=iOS' \
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} \
             build 2>&1 | tee build.log | grep -E "error:|warning: .*(deprecated|never)|\*\* BUILD" || true
           test -d build/Build/Products/Release-iphoneos/mucic.app
 
@@ -62,6 +63,13 @@ jobs:
           zip -qry mucic.ipa Payload
           ls -lh mucic.ipa
 
+      - name: Make SideStore / AltStore source
+        env:
+          BUILD: ${{ github.run_number }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: python3 .github/make_source.py
+
       - uses: actions/upload-artifact@v4
         with:
           name: mucic-ipa
@@ -74,6 +82,9 @@ jobs:
           name: mucic build ${{ github.run_number }}
           body: |
             Unsigned build of `${{ github.sha }}`.
-            Download **mucic.ipa** and install it with Sideloadly (see the README).
-          files: mucic.ipa
+            Download **mucic.ipa** and install it with Sideloadly, or add this source to SideStore:
+            `https://github.com/${{ github.repository }}/releases/latest/download/source.json`
+          files: |
+            mucic.ipa
+            source.json
           make_latest: true

@@ -97,6 +97,10 @@ struct LibraryView: View {
         case .songs:
             let sorted = settings.songSort.sort(tracks)
             List(selection: $selection) {
+                if AppExpiry.isSoon && !isSelecting {
+                    ExpiryHint()
+                        .listRowSeparator(.hidden)
+                }
                 if duplicateCount > dismissedAt && !isSelecting {
                     DuplicatesHint(count: duplicateCount,
                                    onReview: { showDuplicates = true },

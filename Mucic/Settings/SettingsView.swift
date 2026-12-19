@@ -142,6 +142,27 @@ struct SettingsView: View {
                     Text("From your computer: Library › + › Wi-Fi Transfer, then open the address it shows in a browser. Or with a cable: iTunes › your iPhone › File Sharing › mucic. Files dropped into Files › On My iPhone › mucic are picked up too.")
                 }
 
+                if let info = AppExpiry.info {
+                    Section {
+                        LabeledContent("Expires") {
+                            VStack(alignment: .trailing, spacing: 2) {
+                                Text(AppExpiry.remainingText)
+                                    .foregroundStyle(AppExpiry.isSoon ? Color.orange : Color.secondary)
+                                Text(info.expires.formatted(date: .abbreviated, time: .shortened))
+                                    .font(.caption).foregroundStyle(.tertiary)
+                            }
+                        }
+                        Toggle("Remind me before it expires", isOn: $settings.expiryReminders)
+                            .onChange(of: settings.expiryReminders) { _, _ in
+                                Task { await AppExpiry.scheduleReminders() }
+                            }
+                    } header: {
+                        Text("App signature")
+                    } footer: {
+                        Text("Apps installed with a free Apple ID stop opening after 7 days. Re-sign mucic with Sideloadly (or let SideStore refresh it) before then. Your songs, playlists and stats are kept. Reminders come a day and 3 hours before.")
+                    }
+                }
+
                 Section("About") {
                     LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
                     Link("mucic on GitHub", destination: URL(string: "https://github.com/itsmeabhishekn/mucic")!)

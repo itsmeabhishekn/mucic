@@ -36,10 +36,12 @@ struct RootView: View {
             OnlineLookup.resetFailedLyricsLookups(in: context)
             player.restore(context: context)
             importer.scanForNewFiles(context: context)
+            await AppExpiry.scheduleReminders()
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 importer.scanForNewFiles(context: context)
+                Task { await AppExpiry.scheduleReminders() }
             } else {
                 player.saveState()
             }

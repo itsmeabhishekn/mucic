@@ -301,3 +301,25 @@ private struct FixRow: View {
         .opacity(fix.accepted ? 1 : 0.55)
     }
 }
+
+// MARK: - Expiry
+
+/// Shown at the top of the song list when the app's signature runs out soon.
+struct ExpiryHint: View {
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "clock.badge.exclamationmark")
+                .foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(AppExpiry.remainingText == "expired" ? "mucic's signature has expired"
+                     : "mucic expires \(AppExpiry.remainingText)")
+                    .font(.subheadline.weight(.semibold))
+                Text("Re-sign it with Sideloadly or SideStore to keep it working. Nothing is lost.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
+    }
+}

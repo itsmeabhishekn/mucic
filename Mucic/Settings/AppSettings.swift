@@ -164,6 +164,7 @@ final class AppSettings {
     var eqGains: [Float] { didSet { d.set(eqGains, forKey: "eqGains") } }
     var speed: Float { didSet { d.set(speed, forKey: "speed") } }
     var gapless: Bool { didSet { d.set(gapless, forKey: "gapless") } }
+    var expiryReminders: Bool { didSet { d.set(expiryReminders, forKey: "expiryReminders") } }
     /// Crossfade length in seconds; 0 is off.
     var crossfade: Double { didSet { d.set(crossfade, forKey: "crossfade") } }
     var crossfadeSkipAlbums: Bool { didSet { d.set(crossfadeSkipAlbums, forKey: "crossfadeSkipAlbums") } }
@@ -186,6 +187,7 @@ final class AppSettings {
         let s = d.float(forKey: "speed")
         speed = s > 0 ? s : 1
         gapless = d.object(forKey: "gapless") as? Bool ?? true
+        expiryReminders = d.object(forKey: "expiryReminders") as? Bool ?? true
         crossfade = d.object(forKey: "crossfade") as? Double ?? 0
         crossfadeSkipAlbums = d.object(forKey: "crossfadeSkipAlbums") as? Bool ?? true
         normalize = d.object(forKey: "normalize") as? Bool ?? true

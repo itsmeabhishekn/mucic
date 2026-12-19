@@ -16,6 +16,27 @@ A dark, minimal music player for iPhone, written in SwiftUI. It plays your own a
 
 With a free Apple ID the app stops opening after 7 days. Run Sideloadly again with the same `.ipa` (or a newer one). Your songs, playlists and favorites stay.
 
+## Auto-refresh with SideStore (free, no more weekly re-signing)
+
+A free Apple ID signs apps for 7 days. [SideStore](https://sidestore.io) re-signs them on the iPhone itself, so no computer is needed after the first setup.
+
+**One-time setup (Windows, with a cable):**
+1. On the iPhone, install **LocalDevVPN** from the App Store. SideStore talks to the phone through it.
+2. On Windows, keep iTunes installed (you already have it for Sideloadly).
+3. Download **iloader** from [iloader.app](https://iloader.app) or [its GitHub releases](https://github.com/nab138/iloader/releases) (the only official sources).
+4. Plug in the iPhone, open iloader, sign in with your Apple ID and choose **Install SideStore**. It also sets up the pairing file.
+5. On the iPhone: Settings › General › VPN & Device Management › trust your Apple ID. Open SideStore and sign in with the same Apple ID.
+
+**Install mucic through SideStore:**
+1. In SideStore: Sources › + › paste `https://github.com/itsmeabhishekn/mucic/releases/latest/download/source.json`
+2. Install mucic from that source. New builds show up as updates.
+3. Note: SideStore installs its own copy of mucic, next to or instead of the Sideloadly one. Songs can be moved over in Files › On My iPhone › mucic › Music. Playlists and stats stay with the old copy.
+
+**Daily refresh:**
+- Keep LocalDevVPN connected; SideStore refreshes in the background when it can.
+- For a sure thing, add a Shortcuts automation: Automation › + › Time of Day (e.g. 3 AM, daily, Run Immediately) › add LocalDevVPN's connect action if it has one, then SideStore's **Refresh All Apps** action.
+- mucic shows its expiry date in Settings and reminds you a day before, as a safety net.
+
 ## Using it
 
 - **Add music:** tap **+** in Library → *Import Songs* or *Import a Folder*. Files are copied into mucic (you can see them in *Files → On My iPhone* later).
@@ -32,6 +53,7 @@ With a free Apple ID the app stops opening after 7 days. Run Sideloadly again wi
 - [x] **Multi-select and smarter lyrics:** select many songs to queue, add to a playlist, favorite or delete; better lyrics matching with prefetch
 - [x] **Round 3:** gapless playback, crossfade (with albums kept gapless), volume normalization, Wi-Fi transfer from a computer
 - [x] **Library clean-up:** duplicate finder (keeps the best copy, moves plays and playlists to it), tidy-up for messy titles and split albums, album info lookup online
+- [x] **Expiry reminder + SideStore source:** shows when the signature runs out, reminds you a day before; SideStore can install and update mucic
 - [ ] **Round 4: experiments:** Home Screen widget, Live Activity / Dynamic Island
 
 ## How it's built
