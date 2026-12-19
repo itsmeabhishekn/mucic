@@ -529,6 +529,12 @@ final class Player {
 
     // MARK: Lock screen
 
+    /// Call after a song's info or artwork was edited.
+    func refreshNowPlaying() {
+        nowPlayingArt = nil
+        updateNowPlaying()
+    }
+
     private func updateNowPlaying() {
         let center = MPNowPlayingInfoCenter.default()
         guard let t = current else {

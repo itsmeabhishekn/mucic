@@ -124,6 +124,16 @@ struct SettingsView: View {
                     if let r = importer.lastResult {
                         Text(r).font(.footnote).foregroundStyle(.secondary)
                     }
+                    NavigationLink {
+                        DuplicatesView()
+                    } label: {
+                        Label("Find Duplicates", systemImage: "square.on.square")
+                    }
+                    NavigationLink {
+                        TidyUpView()
+                    } label: {
+                        Label("Tidy Up Song Info", systemImage: "wand.and.stars")
+                    }
                     LabeledContent("Songs", value: "\(tracks.count)")
                     LabeledContent("Storage used", value: storageText)
                 } header: {

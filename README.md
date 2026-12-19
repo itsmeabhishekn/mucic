@@ -23,7 +23,7 @@ With a free Apple ID the app stops opening after 7 days. Run Sideloadly again wi
 - **Now Playing:** tap the mini player. Swipe down to close, swipe the artwork left/right to skip, tap the artwork for ambient mode. The bottom row has lyrics, sleep timer, speed, AirPlay and the queue.
 - **From your computer over Wi-Fi:** Library › + › Wi-Fi Transfer, open the address it shows in your computer's browser, and drop songs on the page.
 - **From your PC with a cable:** with the iPhone plugged in, open iTunes › your iPhone › File Sharing › mucic and drag songs in (or drop them into Files › On My iPhone › mucic). mucic imports them when it opens.
-- **Settings** (gear in Library): accent colour, background, visualizer, equalizer, haptics, online artwork and lyrics.
+- **Settings** (gear in Library): accent colour, background, visualizer, equalizer, haptics, online artwork and lyrics. Settings › Library has **Find Duplicates** and **Tidy Up Song Info**.
 
 ## Roadmap
 
@@ -31,6 +31,7 @@ With a free Apple ID the app stops opening after 7 days. Run Sideloadly again wi
 - [x] **Round 2: the big batch:** equalizer + presets, speed, sleep timer, visualizer (blobs / bars / waveform), themes and accent colours, album-art colours, ambient mode, gestures, haptics, lyrics (embedded, .lrc, online), edit info, delete, sorting, Open in mucic, PC drop folder, smart playlists, stats, AirPlay picker
 - [x] **Multi-select and smarter lyrics:** select many songs to queue, add to a playlist, favorite or delete; better lyrics matching with prefetch
 - [x] **Round 3:** gapless playback, crossfade (with albums kept gapless), volume normalization, Wi-Fi transfer from a computer
+- [x] **Library clean-up:** duplicate finder (keeps the best copy, moves plays and playlists to it), tidy-up for messy titles and split albums, album info lookup online
 - [ ] **Round 4: experiments:** Home Screen widget, Live Activity / Dynamic Island
 
 ## How it's built

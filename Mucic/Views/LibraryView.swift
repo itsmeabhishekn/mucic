@@ -18,6 +18,9 @@ struct LibraryView: View {
     @State private var showWiFi = false
     @State private var selection = Set<UUID>()
     @State private var isSelecting = false
+    @State private var duplicateCount = 0
+    @State private var showDuplicates = false
+    @AppStorage("duplicates.hintDismissedAt") private var dismissedAt = 0
     @Bindable private var settings = AppSettings.shared
 
     var body: some View {
@@ -49,6 +52,27 @@ struct LibraryView: View {
             }
             .sheet(isPresented: $showSettings) { SettingsView() }
             .sheet(isPresented: $showWiFi) { WiFiTransferView() }
+            .sheet(isPresented: $showDuplicates) {
+                NavigationStack {
+                    DuplicatesView()
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("Done") { showDuplicates = false }
+                            }
+                        }
+                }
+            }
+            .task(id: tracks.count) {
+                guard !importer.isImporting else { return }
+                duplicateCount = Duplicates.find(tracks).count
+                if duplicateCount < dismissedAt { dismissedAt = duplicateCount }
+            }
+            .onChange(of: importer.isImporting) { _, busy in
+                if !busy { duplicateCount = Duplicates.find(tracks).count }
+            }
+            .onChange(of: showDuplicates) { _, open in
+                if !open { duplicateCount = Duplicates.find(tracks).count }
+            }
             .fileImporter(isPresented: $showPicker, allowedContentTypes: pickerTypes,
                           allowsMultipleSelection: true) { result in
                 if case .success(let urls) = result {
@@ -73,6 +97,12 @@ struct LibraryView: View {
         case .songs:
             let sorted = settings.songSort.sort(tracks)
             List(selection: $selection) {
+                if duplicateCount > dismissedAt && !isSelecting {
+                    DuplicatesHint(count: duplicateCount,
+                                   onReview: { showDuplicates = true },
+                                   onDismiss: { withAnimation { dismissedAt = duplicateCount } })
+                        .listRowSeparator(.hidden)
+                }
                 PlayShuffleButtons(tracks: sorted)
                 TrackListRows(tracks: sorted)
                 Text("\(tracks.count) songs")

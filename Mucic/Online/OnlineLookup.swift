@@ -218,7 +218,7 @@ final class OnlineLookup {
         return ImportHelpers.downscale(image)
     }
 
-    private nonisolated static func get(_ url: URL) async -> Data? {
+    nonisolated static func get(_ url: URL) async -> Data? {
         guard let (data, response) = try? await session.data(from: url),
               let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
         return data
