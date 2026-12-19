@@ -1,13 +1,12 @@
 import SwiftData
 import SwiftUI
 
-/// Listening history and stats.
-struct StatsView: View {
+/// Listening history and stats, opened from the Home screen.
+struct StatsScreen: View {
     @Query(sort: \PlayEvent.date, order: .reverse) private var events: [PlayEvent]
     @Query private var tracks: [Track]
 
     var body: some View {
-        NavigationStack {
             List {
                 if events.isEmpty {
                     ContentUnavailableView("No listening history yet", systemImage: "chart.bar",
@@ -23,7 +22,6 @@ struct StatsView: View {
             .listStyle(.insetGrouped)
             .themed()
             .navigationTitle("Stats")
-        }
     }
 
     private var summary: some View {

@@ -44,6 +44,7 @@ A free Apple ID signs apps for 7 days. [SideStore](https://sidestore.io) re-sign
 - **Now Playing:** tap the mini player. Swipe down to close, swipe the artwork left/right to skip, tap the artwork for ambient mode. The bottom row has lyrics, sleep timer, speed, AirPlay and the queue.
 - **From your computer over Wi-Fi:** Library › + › Wi-Fi Transfer, open the address it shows in your computer's browser, and drop songs on the page.
 - **From your PC with a cable:** with the iPhone plugged in, open iTunes › your iPhone › File Sharing › mucic and drag songs in (or drop them into Files › On My iPhone › mucic). mucic imports them when it opens.
+- **Home** opens first: continue your last song, or try the suggested ones (they change daily; 🔀 or pull down for new ones).
 - **Settings** (gear in Library): accent colour, background, visualizer, equalizer, haptics, online artwork and lyrics. Settings › Library has **Find Duplicates** and **Tidy Up Song Info**.
 
 ## Roadmap
@@ -55,7 +56,7 @@ A free Apple ID signs apps for 7 days. [SideStore](https://sidestore.io) re-sign
 - [x] **Library clean-up:** duplicate finder (keeps the best copy, moves plays and playlists to it), tidy-up for messy titles and split albums, album info lookup online
 - [x] **Expiry reminder + SideStore source:** shows when the signature runs out, reminds you a day before; SideStore can install and update mucic
 - [x] **Bug sweep + lyrics sync:** a second full code review (13 fixes), and a per-song timing fix for synced lyrics that run early or late
-- [ ] **Home / Explore (planned):** a Home screen that opens first, with the last played song to continue and suggested songs to try (weighted random picks, rediscoveries, songs often played together); search shows songs first; Albums/Artists hidden since tags are unreliable
+- [x] **Home / Explore:** a Home screen that opens first, with the last played song to continue and songs to try (Try these, Because you played, On repeat, Forgotten favourites, Recently added; new picks daily or with 🔀); stats moved into Home; search shows songs first and matches file names; Albums/Artists hidden unless turned on in Settings
 - [ ] **Round 4: experiments:** Home Screen widget, Live Activity / Dynamic Island
 
 ## How it's built

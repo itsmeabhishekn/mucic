@@ -124,6 +124,7 @@ struct SettingsView: View {
                     if let r = importer.lastResult {
                         Text(r).font(.footnote).foregroundStyle(.secondary)
                     }
+                    Toggle("Show Albums & Artists", isOn: $settings.showGroups)
                     NavigationLink {
                         DuplicatesView()
                     } label: {

@@ -12,14 +12,14 @@ struct RootView: View {
 
     var body: some View {
         TabView {
-            Tab("Library", systemImage: "music.note.house") {
+            Tab("Home", systemImage: "house") {
+                HomeView()
+            }
+            Tab("Library", systemImage: "music.note") {
                 LibraryView()
             }
             Tab("Playlists", systemImage: "music.note.list") {
                 PlaylistsView()
-            }
-            Tab("Stats", systemImage: "chart.bar") {
-                StatsView()
             }
             Tab("Search", systemImage: "magnifyingglass", role: .search) {
                 SearchView()

@@ -30,23 +30,25 @@ struct LibraryView: View {
                     emptyState
                 } else {
                     VStack(spacing: 0) {
-                        Picker("Section", selection: $section) {
-                            ForEach(LibrarySection.allCases) { Text($0.rawValue).tag($0) }
+                        if settings.showGroups {
+                            Picker("Section", selection: $section) {
+                                ForEach(LibrarySection.allCases) { Text($0.rawValue).tag($0) }
+                            }
+                            .pickerStyle(.segmented)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 8)
                         }
-                        .pickerStyle(.segmented)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 8)
                         sectionContent
                     }
                 }
             }
             .themed()
-            .navigationTitle("mucic")
+            .navigationTitle(settings.showGroups ? "mucic" : "Songs")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button { showSettings = true } label: { Image(systemName: "gearshape") }
                 }
-                if !tracks.isEmpty && (section == .songs || section == .albums) {
+                if !tracks.isEmpty && (shownSection == .songs || shownSection == .albums) {
                     ToolbarItem(placement: .topBarTrailing) { sortMenu }
                 }
                 ToolbarItem(placement: .topBarTrailing) { importMenu }
@@ -93,8 +95,11 @@ struct LibraryView: View {
         }
     }
 
+    /// Songs only, unless Albums & Artists are turned on in Settings.
+    private var shownSection: LibrarySection { settings.showGroups ? section : .songs }
+
     @ViewBuilder private var sectionContent: some View {
-        switch section {
+        switch shownSection {
         case .songs:
             let sorted = settings.songSort.sort(tracks)
             List(selection: $selection) {
@@ -142,7 +147,7 @@ struct LibraryView: View {
 
     private var sortMenu: some View {
         Menu {
-            if section == .songs {
+            if shownSection == .songs {
                 Picker("Sort songs by", selection: $settings.songSort) {
                     ForEach(SongSort.allCases) { Text($0.label).tag($0) }
                 }
